@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Nessun nuovo errore nel log durante questo periodo",
     "Start timeout of instances (s)": "Timeout di avvio delle istanze (s)",
     "Backup before every update": "Backup prima di ogni aggiornamento",
-    "Disable for tests only": "Disattivare solo per i test"
+    "Disable for tests only": "Disattivare solo per i test",
+    "Position": "Posizione",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "La gestione della flotta può mostrare questo sistema su una mappa. È disattivato finché non lo consenti qui. Allora l'agente invia la posizione con ogni heartbeat (scheda Avanzate, per impostazione predefinita una volta all'ora); la gestione della flotta la conserva quanto gli altri valori di esercizio (per impostazione predefinita 30 giorni) e ne mostra il percorso. Se lo disattivi di nuovo, la gestione della flotta cancella la posizione e il percorso con il prossimo heartbeat.",
+    "Position for the fleet management": "Posizione per la gestione della flotta",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Impostazioni di sistema: latitudine e longitudine inserite in ioBroker (un luogo fisso, ad es. una casa). Stati: letti di nuovo a ogni heartbeat (veicoli).",
+    "Do not send": "Non inviare",
+    "From the system settings of ioBroker (fixed)": "Dalle impostazioni di sistema di ioBroker (fissa)",
+    "From states, e.g. of a router with GPS": "Da stati, ad es. di un router con GPS",
+    "State with the latitude": "Stato con la latitudine",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Gradi decimali, ad es. 48.1374. Con la longitudine vuota: entrambe in questo stato, ad es. \"48.1374, 11.5755\" o JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "Stato con la longitudine (facoltativo)",
+    "Decimal degrees, e.g. 11.5755": "Gradi decimali, ad es. 11.5755"
 }

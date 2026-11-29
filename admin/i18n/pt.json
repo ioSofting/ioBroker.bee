@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Nenhum erro novo no log durante este tempo",
     "Start timeout of instances (s)": "Tempo limite de inicialização das instâncias (s)",
     "Backup before every update": "Backup antes de cada atualização",
-    "Disable for tests only": "Desativar apenas para testes"
+    "Disable for tests only": "Desativar apenas para testes",
+    "Position": "Posição",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "A gestão de frota pode mostrar este sistema num mapa. Isto fica desativado até que o permita aqui. Então o agente envia a posição com cada heartbeat (separador Avançado, por padrão uma vez por hora); a gestão de frota guarda-a pelo mesmo tempo que os outros valores de operação (por padrão 30 dias) e mostra a partir dela o percurso. Se voltar a desativar, a gestão de frota apaga a posição e o percurso com o próximo heartbeat.",
+    "Position for the fleet management": "Posição para a gestão de frota",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Configurações do sistema: latitude e longitude definidas no ioBroker (um local fixo, por exemplo uma casa). Estados: lidos de novo a cada heartbeat (veículos).",
+    "Do not send": "Não enviar",
+    "From the system settings of ioBroker (fixed)": "Das configurações do sistema do ioBroker (fixa)",
+    "From states, e.g. of a router with GPS": "De estados, por exemplo de um router com GPS",
+    "State with the latitude": "Estado com a latitude",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Graus decimais, por exemplo 48.1374. Com a longitude vazia: ambas neste estado, por exemplo \"48.1374, 11.5755\" ou JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "Estado com a longitude (opcional)",
+    "Decimal degrees, e.g. 11.5755": "Graus decimais, por exemplo 11.5755"
 }

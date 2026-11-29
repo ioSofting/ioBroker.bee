@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Geen nieuwe fouten in het log gedurende deze tijd",
     "Start timeout of instances (s)": "Starttime-out van instanties (s)",
     "Backup before every update": "Back-up vóór elke update",
-    "Disable for tests only": "Alleen voor tests uitschakelen"
+    "Disable for tests only": "Alleen voor tests uitschakelen",
+    "Position": "Positie",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "Het vlootbeheer kan dit systeem op een kaart tonen. Dit staat uit totdat u het hier toestaat. Dan stuurt de agent de positie mee met elke heartbeat (tabblad Geavanceerd, standaard eens per uur); het vlootbeheer bewaart die even lang als de overige bedrijfswaarden (standaard 30 dagen) en toont daaruit de route. Zet u het weer uit, dan wist het vlootbeheer de positie en de route bij de volgende heartbeat.",
+    "Position for the fleet management": "Positie voor het vlootbeheer",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Systeeminstellingen: breedte- en lengtegraad die in ioBroker zijn ingevuld (een vaste plek, bijv. een huis). States: bij elke heartbeat opnieuw gelezen (voertuigen).",
+    "Do not send": "Niet versturen",
+    "From the system settings of ioBroker (fixed)": "Uit de systeeminstellingen van ioBroker (vast)",
+    "From states, e.g. of a router with GPS": "Uit states, bijv. van een router met GPS",
+    "State with the latitude": "State met de breedtegraad",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Decimale graden, bijv. 48.1374. Is de lengtegraad leeg: beide in deze state, bijv. \"48.1374, 11.5755\" of JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "State met de lengtegraad (optioneel)",
+    "Decimal degrees, e.g. 11.5755": "Decimale graden, bijv. 11.5755"
 }

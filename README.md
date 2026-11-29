@@ -107,6 +107,7 @@ From the asset detail a technician (permission `operate`) can start, stop and re
 | Advanced | heartbeat, check interval, MQTT keepalive | trade-off between reaction time and mobile data |
 | | observation after update, start timeout | verification of a rollout |
 | | backup before every update | only disable for tests |
+| Position | position for the fleet management | off by default. *From the system settings*: latitude and longitude of ioBroker (a fixed place). *From states*: read with every heartbeat, e.g. of a router with GPS; the latitude and the longitude in two states, or both in one (`48.1374, 11.5755`, JSON `{"lat", "lon"}`, GeoJSON). The fleet management shows the asset on a map and keeps each position as long as the other operating values (30 days by default) for the route. Switched off again, it deletes the position and the route with the next heartbeat; a GPS without fix keeps the last position |
 | Remote access | allow admin, allow vis-2 | whether the fleet manager may open the interface remotely (both allowed by default) |
 | | allow the console | a shell on this system for the fleet manager (off by default, Linux only) |
 | | allow ETS to reach the KNX gateway, KNX/IP gateway, connection | KNX for ETS (off by default), see above; the gateway as IP or host with `:port`, empty: from the adapter knx or openknx |
@@ -148,6 +149,10 @@ npm test          # unit tests of planner, preflight and diff
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+
+### 0.11.0 (2026-11-29)
+
+- Position for the map of the fleet management, if the owner allows it (tab Position): from the system settings of ioBroker or from states, e.g. of a router with GPS
 
 ### 0.10.0 (2026-11-28)
 

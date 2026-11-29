@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "In dieser Zeit keine neuen Fehler im Log",
     "Start timeout of instances (s)": "Startfrist der Instanzen (s)",
     "Backup before every update": "Sicherung vor jedem Update",
-    "Disable for tests only": "Nur für Tests abschalten"
+    "Disable for tests only": "Nur für Tests abschalten",
+    "Position": "Position",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "Die Flottenverwaltung kann diese Anlage auf einer Karte zeigen. Das ist aus, bis Sie es hier erlauben. Dann schickt der Agent die Position mit jedem Heartbeat (Tab Erweitert, Vorgabe einmal je Stunde); die Flottenverwaltung bewahrt sie so lange auf wie die übrigen Betriebswerte (Vorgabe 30 Tage) und zeigt daraus die Strecke. Schalten Sie es wieder ab, löscht sie Position und Strecke mit dem nächsten Heartbeat.",
+    "Position for the fleet management": "Position für die Flottenverwaltung",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Systemeinstellungen: Breiten- und Längengrad, die in ioBroker eingetragen sind (ein fester Ort, etwa ein Haus). Datenpunkte: bei jedem Heartbeat neu gelesen (Fahrzeuge).",
+    "Do not send": "Nicht senden",
+    "From the system settings of ioBroker (fixed)": "Aus den Systemeinstellungen von ioBroker (fest)",
+    "From states, e.g. of a router with GPS": "Aus Datenpunkten, z. B. eines Routers mit GPS",
+    "State with the latitude": "Datenpunkt mit dem Breitengrad",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Dezimalgrad, z. B. 48.1374. Ist der Längengrad leer: beides in diesem Datenpunkt, z. B. \"48.1374, 11.5755\" oder JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "Datenpunkt mit dem Längengrad (optional)",
+    "Decimal degrees, e.g. 11.5755": "Dezimalgrad, z. B. 11.5755"
 }

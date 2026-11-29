@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Aucune nouvelle erreur dans le journal pendant cette durée",
     "Start timeout of instances (s)": "Délai de démarrage des instances (s)",
     "Backup before every update": "Sauvegarde avant chaque mise à jour",
-    "Disable for tests only": "Désactiver uniquement pour des tests"
+    "Disable for tests only": "Désactiver uniquement pour des tests",
+    "Position": "Position",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "La gestion de flotte peut afficher ce système sur une carte. C'est désactivé tant que vous ne l'autorisez pas ici. L'agent envoie alors la position avec chaque heartbeat (onglet Avancé, par défaut une fois par heure) ; la gestion de flotte la conserve aussi longtemps que les autres valeurs de fonctionnement (par défaut 30 jours) et en affiche le trajet. Si vous le désactivez à nouveau, la gestion de flotte efface la position et le trajet au prochain heartbeat.",
+    "Position for the fleet management": "Position pour la gestion de flotte",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Paramètres système : latitude et longitude saisies dans ioBroker (un lieu fixe, par ex. une maison). États : relus à chaque heartbeat (véhicules).",
+    "Do not send": "Ne pas envoyer",
+    "From the system settings of ioBroker (fixed)": "Depuis les paramètres système d'ioBroker (fixe)",
+    "From states, e.g. of a router with GPS": "Depuis des états, par ex. d'un routeur avec GPS",
+    "State with the latitude": "État avec la latitude",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Degrés décimaux, par ex. 48.1374. Si la longitude est vide : les deux dans cet état, par ex. \"48.1374, 11.5755\" ou JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "État avec la longitude (facultatif)",
+    "Decimal degrees, e.g. 11.5755": "Degrés décimaux, par ex. 11.5755"
 }

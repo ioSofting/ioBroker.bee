@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "在此期间日志中不得出现新错误",
     "Start timeout of instances (s)": "实例启动超时 (s)",
     "Backup before every update": "每次更新前备份",
-    "Disable for tests only": "仅在测试时禁用"
+    "Disable for tests only": "仅在测试时禁用",
+    "Position": "位置",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "设备群管理可以在地图上显示此系统。在您于此处允许之前，此功能保持关闭。开启后，代理会随每次心跳（“高级”选项卡，默认每小时一次）发送位置；设备群管理保存位置的时间与其他运行数据相同（默认 30 天），并据此显示路线。再次关闭后，设备群管理会在下一次心跳时删除位置和路线。",
+    "Position for the fleet management": "提供给设备群管理的位置",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "系统设置：在 ioBroker 中填写的纬度和经度（固定地点，例如房屋）。状态：每次心跳时重新读取（车辆）。",
+    "Do not send": "不发送",
+    "From the system settings of ioBroker (fixed)": "来自 ioBroker 的系统设置（固定）",
+    "From states, e.g. of a router with GPS": "来自状态，例如带 GPS 的路由器",
+    "State with the latitude": "包含纬度的状态",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "十进制度数，例如 48.1374。若经度为空：两者都在此状态中，例如 \"48.1374, 11.5755\" 或 JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "包含经度的状态（可选）",
+    "Decimal degrees, e.g. 11.5755": "十进制度数，例如 11.5755"
 }

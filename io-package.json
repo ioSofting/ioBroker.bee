@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "bee",
-        "version": "0.10.0",
+        "version": "0.11.0",
         "news": {
+            "0.11.0": {
+                "en": "Position for the map of the fleet management, if the owner allows it (tab Position): from the system settings of ioBroker or from states, e.g. of a router with GPS",
+                "de": "Position für die Karte der Flottenverwaltung, wenn der Besitzer es erlaubt (Tab Position): aus den Systemeinstellungen von ioBroker oder aus Datenpunkten, z. B. eines Routers mit GPS",
+                "ru": "Местоположение для карты управления парком, если владелец это разрешает (вкладка «Местоположение»): из системных настроек ioBroker или из состояний, например роутера с GPS",
+                "pt": "Posição para o mapa da gestão de frota, se o proprietário o permitir (separador Posição): das definições de sistema do ioBroker ou de estados, p. ex. de um router com GPS",
+                "nl": "Positie voor de kaart van het vlootbeheer, als de eigenaar het toestaat (tabblad Positie): uit de systeeminstellingen van ioBroker of uit states, bijv. van een router met gps",
+                "fr": "Position pour la carte de la gestion de flotte, si le propriétaire l'autorise (onglet Position) : depuis les paramètres système d'ioBroker ou depuis des états, p. ex. d'un routeur avec GPS",
+                "it": "Posizione per la mappa della gestione della flotta, se il proprietario lo consente (scheda Posizione): dalle impostazioni di sistema di ioBroker o da stati, ad es. di un router con GPS",
+                "es": "Posición para el mapa de la gestión de flota, si el propietario lo permite (pestaña Posición): de la configuración del sistema de ioBroker o de estados, p. ej. de un router con GPS",
+                "pl": "Położenie dla mapy zarządzania flotą, jeśli właściciel na to pozwala (karta Położenie): z ustawień systemowych ioBroker lub ze stanów, np. routera z GPS",
+                "uk": "Розташування для карти керування парком, якщо власник це дозволяє (вкладка «Розташування»): із системних налаштувань ioBroker або зі станів, наприклад роутера з GPS",
+                "zh-cn": "设备群管理地图的位置（需所有者允许，“位置”选项卡）：来自 ioBroker 的系统设置或数据点，例如带 GPS 的路由器"
+            },
             "0.10.0": {
                 "en": "The heartbeat reports the use of the CPU: all cores together, the mean since the heartbeat before",
                 "de": "Der Heartbeat meldet die Auslastung der CPU: alle Kerne zusammen, Mittel seit dem Heartbeat davor",
@@ -345,6 +358,9 @@
         "monitors": [],
         "minFreeMb": 1024,
         "signalStateId": "",
+        "positionSource": "off",
+        "positionLatId": "",
+        "positionLonId": "",
         "heartbeatMinutes": 60,
         "checkMinutes": 5,
         "keepaliveSeconds": 300,

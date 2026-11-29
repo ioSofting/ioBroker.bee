@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Bez nowych błędów w logu w tym czasie",
     "Start timeout of instances (s)": "Limit czasu uruchamiania instancji (s)",
     "Backup before every update": "Kopia zapasowa przed każdą aktualizacją",
-    "Disable for tests only": "Wyłączaj tylko do testów"
+    "Disable for tests only": "Wyłączaj tylko do testów",
+    "Position": "Położenie",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "Zarządzanie flotą może pokazać ten system na mapie. Jest to wyłączone, dopóki nie zezwolisz na to tutaj. Wtedy agent wysyła położenie z każdym heartbeatem (karta Zaawansowane, domyślnie raz na godzinę); zarządzanie flotą przechowuje je tak długo jak pozostałe wartości eksploatacyjne (domyślnie 30 dni) i pokazuje na ich podstawie trasę. Po ponownym wyłączeniu zarządzanie flotą usuwa położenie i trasę przy następnym heartbeacie.",
+    "Position for the fleet management": "Położenie dla zarządzania flotą",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Ustawienia systemowe: szerokość i długość geograficzna wpisane w ioBroker (stałe miejsce, np. dom). Stany: odczytywane ponownie przy każdym heartbeacie (pojazdy).",
+    "Do not send": "Nie wysyłaj",
+    "From the system settings of ioBroker (fixed)": "Z ustawień systemowych ioBroker (stałe)",
+    "From states, e.g. of a router with GPS": "Ze stanów, np. routera z GPS",
+    "State with the latitude": "Stan z szerokością geograficzną",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Stopnie dziesiętne, np. 48.1374. Gdy długość jest pusta: obie w tym stanie, np. \"48.1374, 11.5755\" lub JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "Stan z długością geograficzną (opcjonalnie)",
+    "Decimal degrees, e.g. 11.5755": "Stopnie dziesiętne, np. 11.5755"
 }

@@ -76,6 +76,22 @@ export interface StateMessage {
     jobState?: JobState;
     /** Values of configured signal states, e.g. LTE quality (no measured values of the end customer) */
     signal?: number | null;
+    /**
+     * Where the asset is: only when the owner allows it in the instance bee (ioBroker.bee from 0.11.0). null: allowed,
+     * but no valid value right now (a GPS without fix); the server keeps the last one. Missing: not allowed (any
+     * more); the server then forgets the last one and the route.
+     */
+    position?: GeoPosition | null;
+}
+
+/** A position in decimal degrees (WGS 84) */
+export interface GeoPosition {
+    lat: number;
+    lon: number;
+    /** When it was measured (ms): the time of the state; missing for the system settings */
+    ts?: number;
+    /** 'system': the position in the system settings of ioBroker; 'state': read from states, e.g. of a router with GPS */
+    source: 'system' | 'state';
 }
 
 export interface AdapterInventory {

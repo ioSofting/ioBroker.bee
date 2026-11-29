@@ -99,6 +99,7 @@ import {
 } from './lib/node';
 import { ensurePackage, packagesOf, trustedPackageUrl } from './lib/packages';
 import { checkDependencies, computePlan, foreignAdapters } from './lib/planner';
+import { combined, degrees, makePosition, type PositionSource } from './lib/position';
 import { preflight, type Condition } from './lib/preflight';
 import { repoCatalog, repoInfo, type RepoCatalog } from './lib/repo';
 import {
@@ -111,6 +112,7 @@ import {
     type ControlMessage,
     type DesiredMessage,
     type EnrollResponse,
+    type GeoPosition,
     type HostInventory,
     type Inventory,
     type JobMessage,
@@ -195,6 +197,11 @@ interface BeeConfig {
     monitors: unknown;
     minFreeMb: number;
     signalStateId: string;
+    /** Position for the map of the fleet management (tab Position): off unless the owner allows it */
+    positionSource: PositionSource;
+    /** ...from states: the latitude, or both in one; the longitude */
+    positionLatId: string;
+    positionLonId: string;
     heartbeatMinutes: number;
     checkMinutes: number;
     keepaliveSeconds: number;
@@ -262,6 +269,8 @@ class BeeAdapter extends utils.Adapter {
     private backupRunning = false;
     /** The CPU times at the previous heartbeat */
     private cpuMark: CpuTimes | null = null;
+    /** "no valid position" is in the log already */
+    private positionWarned = false;
     /** A restore of a fleet backup was started and has no outcome yet (restore.json, command restore) */
     private restoring: RestoreMarker | null = null;
     private restoreFollowing = false;
@@ -2405,10 +2414,60 @@ class BeeAdapter extends utils.Adapter {
             logErrors: this.errorsSinceHeartbeat,
             jobState: this.jobs?.job?.state,
             signal,
+            position: await this.position(),
             sdWrites: await sdWrites(),
         };
         this.errorsSinceHeartbeat = 0;
         await this.transport?.publish('state', msg);
+    }
+
+    /**
+     * Where this system is, if the owner allows it (tab Position). undefined: not allowed, the fleet management
+     * forgets the position; null: allowed, but no valid value right now (a GPS without fix)
+     */
+    private async position(): Promise<GeoPosition | null | undefined> {
+        const source = this.config.positionSource;
+        if (source !== 'system' && source !== 'states') {
+            return undefined;
+        }
+        let position: GeoPosition | null = null;
+        let what = '';
+        try {
+            if (source === 'system') {
+                what = 'latitude and longitude in the system settings';
+                const c = (await this.getForeignObjectAsync('system.config'))?.common as
+                    { latitude?: unknown; longitude?: unknown } | undefined;
+                position = makePosition(degrees(c?.latitude), degrees(c?.longitude), 'system');
+            } else if (this.config.positionLatId) {
+                const a = await this.getForeignStateAsync(this.config.positionLatId);
+                if (this.config.positionLonId) {
+                    what = `${this.config.positionLatId} and ${this.config.positionLonId}`;
+                    const b = await this.getForeignStateAsync(this.config.positionLonId);
+                    position = makePosition(
+                        degrees(a?.val),
+                        degrees(b?.val),
+                        'state',
+                        Math.max(a?.ts ?? 0, b?.ts ?? 0),
+                    );
+                } else {
+                    what = this.config.positionLatId;
+                    const both = combined(a?.val);
+                    position = both && makePosition(both.lat, both.lon, 'state', a?.ts);
+                }
+            }
+        } catch (e) {
+            this.log.debug(`Position: ${(e as Error).message}`);
+        }
+        // once until it works again: a GPS without fix should not fill the log every hour
+        if (!position && !this.positionWarned) {
+            this.positionWarned = true;
+            this.log.info(
+                `Position for the fleet management: no valid value in ${what || 'the states'} (tab Position)`,
+            );
+        } else if (position) {
+            this.positionWarned = false;
+        }
+        return position;
     }
 
     /** Use of the CPU since the previous heartbeat; at the first one, or right after one, over a second */

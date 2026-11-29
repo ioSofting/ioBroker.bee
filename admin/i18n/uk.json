@@ -78,5 +78,16 @@
     "No new errors in the log during this time": "Без нових помилок у журналі протягом цього часу",
     "Start timeout of instances (s)": "Тайм-аут запуску екземплярів (s)",
     "Backup before every update": "Резервна копія перед кожним оновленням",
-    "Disable for tests only": "Вимикати лише для тестів"
+    "Disable for tests only": "Вимикати лише для тестів",
+    "Position": "Розташування",
+    "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.": "Керування парком може показати цю систему на карті. Це вимкнено, доки ви не дозволите це тут. Тоді агент надсилає розташування з кожним heartbeat (вкладка «Додатково», за замовчуванням раз на годину); керування парком зберігає його стільки ж, скільки інші робочі показники (за замовчуванням 30 днів), і показує за ними маршрут. Якщо знову вимкнути, керування парком видалить розташування та маршрут із наступним heartbeat.",
+    "Position for the fleet management": "Розташування для керування парком",
+    "System settings: latitude and longitude entered in ioBroker (a fixed place, e.g. a house). States: read again with every heartbeat (vehicles).": "Системні налаштування: широта й довгота, вказані в ioBroker (постійне місце, наприклад будинок). Стани: зчитуються заново з кожним heartbeat (транспортні засоби).",
+    "Do not send": "Не надсилати",
+    "From the system settings of ioBroker (fixed)": "Із системних налаштувань ioBroker (постійне)",
+    "From states, e.g. of a router with GPS": "Зі станів, наприклад роутера з GPS",
+    "State with the latitude": "Стан із широтою",
+    "Decimal degrees, e.g. 48.1374. With the longitude empty: both in this state, e.g. \"48.1374, 11.5755\" or JSON {\"lat\": 48.1374, \"lon\": 11.5755}": "Десяткові градуси, наприклад 48.1374. Якщо довгота порожня: обидва значення в цьому стані, наприклад \"48.1374, 11.5755\" або JSON {\"lat\": 48.1374, \"lon\": 11.5755}",
+    "State with the longitude (optional)": "Стан із довготою (необов'язково)",
+    "Decimal degrees, e.g. 11.5755": "Десяткові градуси, наприклад 11.5755"
 }
