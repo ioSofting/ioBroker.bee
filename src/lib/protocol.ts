@@ -663,7 +663,19 @@ export interface ProfileAdapter {
      * The agent downloads it only from its own server and checks the SHA-256 before installing.
      */
     tarball?: { url: string; sha256: string; size: number };
+    /**
+     * Only on the server, never sent to the agent: the version was the one of this channel when it was set, so the
+     * editor can bring it to the current one of the channel. The version itself stays fixed.
+     */
+    channel?: 'stable' | 'latest';
 }
+
+/**
+ * What happens with the adapters on an asset that are not in its profile (set per profile):
+ * self: the asset becomes self-managed, nothing is touched (the dealer decides); tolerate: they stay, are not
+ * updated, the asset stays managed; remove: the agent removes them with a job, also the ones installed later.
+ */
+export type OthersPolicy = 'self' | 'tolerate' | 'remove';
 
 export interface DesiredProfile {
     id: string;
@@ -689,6 +701,12 @@ export interface DesiredMessage {
     tolerated: string[];
     /** Adapters to remove on return to managed mode */
     remove: string[];
+    /**
+     * The profile says what happens with adapters that are not in it (server from December 2026, missing for
+     * "self"): tolerate, they are in `tolerated`; remove, they are in `remove`. The server keeps both lists up to
+     * date with the inventory; an agent that knows the field does not report them as own installations meanwhile.
+     */
+    others?: 'tolerate' | 'remove';
     /** Incremented by the server to retry a blocked job for the same profile */
     retry: number;
     rollout?: { id: string; ring: number } | null;

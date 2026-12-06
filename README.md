@@ -150,6 +150,10 @@ npm test          # unit tests of planner, preflight and diff
     ### **WORK IN PROGRESS**
 -->
 
+### **WORK IN PROGRESS**
+
+- A profile may keep or remove the adapters that are not in it (desired state `others`): the agent then no longer reports them as installed by the owner
+
 ### 0.11.0 (2026-11-29)
 
 - Position for the map of the fleet management, if the owner allows it (tab Position): from the system settings of ioBroker or from states, e.g. of a router with GPS

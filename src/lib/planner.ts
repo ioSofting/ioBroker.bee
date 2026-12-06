@@ -12,9 +12,13 @@ import { compareVersions } from './util';
 
 export type Installed = Record<string, string>;
 
-/** Adapters installed locally that are neither in the profile, tolerated, nor scheduled for removal */
+/**
+ * Adapters installed locally that are neither in the profile, tolerated, nor scheduled for removal. None if the
+ * profile keeps or removes the other adapters (DesiredMessage.others): an adapter installed just now is not yet in
+ * the lists of the server, which follow the next inventory; meanwhile it is no own installation.
+ */
 export function foreignAdapters(desired: DesiredMessage, installed: Installed): string[] {
-    if (!desired.profile) {
+    if (!desired.profile || desired.others) {
         return [];
     }
     return Object.keys(installed)

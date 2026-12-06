@@ -57,6 +57,9 @@ describe('planner', () => {
         const installed = { admin: '7.7.2', telegram: '4.1.0', zigbee: '2.0.0' };
         assert.deepEqual(computePlan(d, installed), []);
         assert.deepEqual(foreignAdapters(d, installed), ['zigbee']);
+        // the profile keeps or removes the other adapters: the server lists them with the next inventory
+        assert.deepEqual(foreignAdapters({ ...d, others: 'tolerate' }, installed), []);
+        assert.deepEqual(foreignAdapters({ ...d, others: 'remove' }, installed), []);
     });
 
     it('rolls back successful steps in reverse order', () => {
