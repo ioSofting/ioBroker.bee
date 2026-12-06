@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "bee",
-        "version": "0.11.0",
+        "version": "0.12.0",
         "news": {
+            "0.12.0": {
+                "en": "Slow links: measures and sends as the fleet management sets it (normal, mobile, radio), packed and kept until the server has it; own values (tab Own values); data volume in every message. The fleet management can edit the configuration of instances; secrets stay on the device",
+                "de": "Langsame Verbindungen: misst und sendet so, wie es die Flottenverwaltung einstellt (normal, Mobilfunk, Funk), gepackt und aufbewahrt, bis der Server es hat; eigene Werte (Tab Eigene Werte); Datenvolumen in jeder Nachricht. Die Flottenverwaltung kann die Konfiguration von Instanzen bearbeiten; Geheimnisse bleiben auf dem Gerät",
+                "ru": "Медленные каналы связи: измеряет и отправляет так, как задаёт управление парком (обычный, мобильный, радио), в упакованном виде и с хранением до получения сервером; собственные значения (вкладка «Собственные значения»); объём данных в каждом сообщении. Управление парком может редактировать конфигурацию экземпляров; секреты остаются на устройстве",
+                "pt": "Ligações lentas: mede e envia como a gestão de frota define (normal, móvel, rádio), compactado e guardado até o servidor o ter; valores próprios (separador Valores próprios); volume de dados em cada mensagem. A gestão de frota pode editar a configuração das instâncias; os segredos ficam no dispositivo",
+                "nl": "Trage verbindingen: meet en verstuurt zoals het vlootbeheer het instelt (normaal, mobiel, radio), gecomprimeerd en bewaard tot de server het heeft; eigen waarden (tabblad Eigen waarden); datavolume in elk bericht. Het vlootbeheer kan de configuratie van instanties bewerken; geheimen blijven op het apparaat",
+                "fr": "Liaisons lentes : mesure et envoie comme la gestion de flotte le définit (normal, mobile, radio), compressé et conservé jusqu'à ce que le serveur l'ait reçu ; valeurs propres (onglet Valeurs propres) ; volume de données dans chaque message. La gestion de flotte peut modifier la configuration des instances ; les secrets restent sur l'appareil",
+                "it": "Collegamenti lenti: misura e invia come lo imposta la gestione della flotta (normale, mobile, radio), compresso e conservato finché il server non l'ha ricevuto; valori propri (scheda Valori propri); volume di dati in ogni messaggio. La gestione della flotta può modificare la configurazione delle istanze; i segreti restano sul dispositivo",
+                "es": "Enlaces lentos: mide y envía como lo configura la gestión de flota (normal, móvil, radio), comprimido y guardado hasta que el servidor lo tiene; valores propios (pestaña Valores propios); volumen de datos en cada mensaje. La gestión de flota puede editar la configuración de las instancias; los secretos se quedan en el dispositivo",
+                "pl": "Wolne łącza: mierzy i wysyła tak, jak ustawi to zarządzanie flotą (normalne, komórkowe, radiowe), w skompresowanej postaci i przechowuje, aż serwer to otrzyma; własne wartości (karta Własne wartości); wolumen danych w każdej wiadomości. Zarządzanie flotą może edytować konfigurację instancji; sekrety pozostają na urządzeniu",
+                "uk": "Повільні канали зв’язку: вимірює й надсилає так, як задає керування парком (звичайний, мобільний, радіо), у стиснутому вигляді та зберігає, доки сервер не отримає; власні значення (вкладка «Власні значення»); обсяг даних у кожному повідомленні. Керування парком може редагувати конфігурацію екземплярів; секрети залишаються на пристрої",
+                "zh-cn": "慢速链路：按设备群管理的设置（普通、移动网络、无线电）测量和发送，压缩并保存直到服务器收到；自有数值（“自有数值”选项卡）；每条消息都包含数据量。设备群管理可以编辑实例配置；密钥保留在设备上"
+            },
             "0.11.0": {
                 "en": "Position for the map of the fleet management, if the owner allows it (tab Position): from the system settings of ioBroker or from states, e.g. of a router with GPS",
                 "de": "Position für die Karte der Flottenverwaltung, wenn der Besitzer es erlaubt (Tab Position): aus den Systemeinstellungen von ioBroker oder aus Datenpunkten, z. B. eines Routers mit GPS",
@@ -80,19 +93,6 @@
                 "pl": "Interfejsy webowe w sieci: tabela z nazwą i IP:port w zakładce Dostęp zdalny; zarządzanie flotą otwiera każde urządzenie po jego nazwie w przeglądarce, przez tunel, i tylko adresy z tej tabeli (adresy prywatne lub ten system)",
                 "uk": "Веб-інтерфейси в мережі: таблиця з назвою та IP:порт на вкладці «Віддалений доступ»; система керування парком відкриває кожен пристрій за його назвою в браузері через тунель і лише за адресами з цієї таблиці (приватні адреси або ця система)",
                 "zh-cn": "网络中的 Web 界面：在“远程访问”选项卡中提供名称和 IP:端口 的表格；设备群管理按名称在浏览器中通过隧道打开每台设备，且仅限此表中的地址（私有地址或本系统）"
-            },
-            "0.5.3": {
-                "en": "Requires Node.js 22.19 or newer, as the MCP server of ioBroker does. Maintenance window: start and end on a line of their own on narrow screens",
-                "de": "Benötigt Node.js 22.19 oder neuer, wie der MCP-Server von ioBroker. Wartungsfenster: Beginn und Ende auf schmalen Bildschirmen in eigener Zeile",
-                "ru": "Требуется Node.js 22.19 или новее, как и для MCP-сервера ioBroker. Окно обслуживания: начало и конец на узких экранах в отдельной строке",
-                "pt": "Requer Node.js 22.19 ou mais recente, assim como o servidor MCP do ioBroker. Janela de manutenção: início e fim em linha própria em telas estreitas",
-                "nl": "Vereist Node.js 22.19 of nieuwer, net als de MCP-server van ioBroker. Onderhoudsvenster: begin en einde op smalle schermen elk op een eigen regel",
-                "fr": "Nécessite Node.js 22.19 ou plus récent, comme le serveur MCP d'ioBroker. Fenêtre de maintenance : début et fin sur une ligne à part sur les écrans étroits",
-                "it": "Richiede Node.js 22.19 o successivo, come il server MCP di ioBroker. Finestra di manutenzione: inizio e fine su una riga propria sugli schermi stretti",
-                "es": "Requiere Node.js 22.19 o posterior, como el servidor MCP de ioBroker. Ventana de mantenimiento: inicio y fin en una línea propia en pantallas estrechas",
-                "pl": "Wymaga Node.js 22.19 lub nowszego, tak jak serwer MCP ioBroker. Okno serwisowe: początek i koniec w osobnych wierszach na wąskich ekranach",
-                "uk": "Потрібен Node.js 22.19 або новіший, як і для MCP-сервера ioBroker. Вікно обслуговування: початок і кінець на вузьких екранах в окремому рядку",
-                "zh-cn": "需要 Node.js 22.19 或更高版本，与 ioBroker 的 MCP 服务器一致。维护时段：在窄屏上开始和结束各占一行"
             }
         },
         "titleLang": {
@@ -361,6 +361,7 @@
         "positionSource": "off",
         "positionLatId": "",
         "positionLonId": "",
+        "ownValues": [],
         "heartbeatMinutes": 60,
         "checkMinutes": 5,
         "keepaliveSeconds": 300,

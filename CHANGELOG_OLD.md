@@ -1,5 +1,10 @@
 # Older changes
 
+## 0.5.3 (2026-11-27)
+
+- Requires Node.js 22.19 or newer, as the MCP server of ioBroker does
+- Maintenance window: start and end on a line of their own on narrow screens
+
 ## 0.5.2 (2026-11-27)
 
 - Settings and notifications in all languages of ioBroker

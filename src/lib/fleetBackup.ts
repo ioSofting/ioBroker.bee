@@ -7,6 +7,7 @@ import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { BACKUP_MAGIC, type BackupRequest } from './protocol';
+import { agentFor, type Agents } from './traffic';
 
 /**
  * The fleet backup on the device (command backup): `iobroker backup`, the hash of the configuration in the archive,
@@ -342,12 +343,24 @@ class UploadError extends Error {
 }
 
 /** PUT of one part from the file; the ETag of the answer */
-function putPart(url: string, file: string, start: number, end: number, timeoutMs: number): Promise<string> {
+function putPart(
+    url: string,
+    file: string,
+    start: number,
+    end: number,
+    timeoutMs: number,
+    agents?: Agents,
+): Promise<string> {
     return new Promise((resolve, reject) => {
         const u = new URL(url);
         const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(
             u,
-            { method: 'PUT', headers: { 'Content-Length': end - start + 1 }, timeout: timeoutMs },
+            {
+                method: 'PUT',
+                headers: { 'Content-Length': end - start + 1 },
+                timeout: timeoutMs,
+                agent: agentFor(agents, u),
+            },
             (res: IncomingMessage) => {
                 const chunks: Buffer[] = [];
                 res.on('data', (c: Buffer) => chunks.length < 64 && chunks.push(c));
@@ -389,6 +402,7 @@ const RETRY_DELAYS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
  * @param opts.onPart after each part: done and total
  * @param opts.stopped the adapter stops: give up
  * @param opts.delays pauses between tries (tests)
+ * @param opts.agents agents that count the bytes (TrafficMeter)
  * @returns the ETags of the parts in their order
  */
 export async function uploadParts(
@@ -400,6 +414,7 @@ export async function uploadParts(
         stopped?: () => boolean;
         delays?: number[];
         log?: (text: string) => void;
+        agents?: Agents;
     } = {},
 ): Promise<string[]> {
     const total = Math.ceil(size / req.partSize);
@@ -413,7 +428,7 @@ export async function uploadParts(
         const end = Math.min(size, start + req.partSize) - 1;
         for (let attempt = 0; ; attempt++) {
             try {
-                etags.push(await putPart(req.parts[i], file, start, end, 5 * 60_000));
+                etags.push(await putPart(req.parts[i], file, start, end, 5 * 60_000, opts.agents));
                 break;
             } catch (e) {
                 const wait = delays[Math.min(attempt, delays.length - 1)];

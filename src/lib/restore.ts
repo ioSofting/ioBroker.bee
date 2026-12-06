@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import semver from 'semver';
 import { readArchive, stable, uploadUrlAllowed, type Sink } from './fleetBackup';
 import { asRoot, run, serviceOf } from './node';
+import { agentFor, type Agents } from './traffic';
 import { BACKUP_HEADER_BYTES, BACKUP_MAGIC, BACKUP_TAG_BYTES, type RestoreRequest } from './protocol';
 import { readJson } from './util';
 
@@ -167,12 +168,23 @@ class DownloadError extends Error {
 }
 
 /** GET from the offset on, appended to the file (the whole file again if the storage ignores the range) */
-function getFrom(url: string, file: string, offset: number, onData: (n: number) => void): Promise<void> {
+function getFrom(
+    url: string,
+    file: string,
+    offset: number,
+    onData: (n: number) => void,
+    agents?: Agents,
+): Promise<void> {
     return new Promise((resolve, reject) => {
         const u = new URL(url);
         const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(
             u,
-            { method: 'GET', headers: offset ? { Range: `bytes=${offset}-` } : {}, timeout: 2 * 60_000 },
+            {
+                method: 'GET',
+                headers: offset ? { Range: `bytes=${offset}-` } : {},
+                timeout: 2 * 60_000,
+                agent: agentFor(agents, u),
+            },
             (res: IncomingMessage) => {
                 const status = res.statusCode ?? 0;
                 if (status !== 200 && status !== 206) {
@@ -244,6 +256,7 @@ const RETRY_DELAYS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
  * @param opts.stopped the adapter stops: give up
  * @param opts.delays pauses between tries (tests)
  * @param opts.log a try fails and is made again
+ * @param opts.agents agents that count the bytes (TrafficMeter)
  */
 export async function downloadBackup(
     file: string,
@@ -253,6 +266,7 @@ export async function downloadBackup(
         stopped?: () => boolean;
         delays?: number[];
         log?: (text: string) => void;
+        agents?: Agents;
     } = {},
 ): Promise<void> {
     const delays = opts.delays ?? RETRY_DELAYS;
@@ -267,10 +281,16 @@ export async function downloadBackup(
         }
         let done = have;
         try {
-            await getFrom(req.url, file, have, n => {
-                done += n;
-                opts.onProgress?.(done, req.size);
-            });
+            await getFrom(
+                req.url,
+                file,
+                have,
+                n => {
+                    done += n;
+                    opts.onProgress?.(done, req.size);
+                },
+                opts.agents,
+            );
             if ((await sizeOf(file)) < req.size) {
                 throw new DownloadError('Verbindung vor dem Ende abgebrochen', false);
             }

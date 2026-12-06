@@ -1,0 +1,23 @@
+/**
+ * A self-signed certificate for local TLS servers in the tests (EC P-256, CN localhost, SAN localhost and 127.0.0.1,
+ * valid until 2126). It is its own CA, the certificate of the server and the one of the client.
+ */
+export const TEST_CERT = `-----BEGIN CERTIFICATE-----
+MIIBnDCCAUGgAwIBAgIUHewjVof8qCl1P3txpSwEY1JlY0MwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIwNjE3NTk0NloYDzIxMjYxMTEy
+MTc1OTQ2WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAQMmZzvZW74tLNQtO+/V96Qmn+xXPMKobVp1fvdSJZX3Lt+HMYQrQkg
+cxYzymYv86DZm9ST00THl3MoF5/pqzOKo28wbTAdBgNVHQ4EFgQU3diQQuSaEZBM
+hxE0ocxmxd29Z1owHwYDVR0jBBgwFoAU3diQQuSaEZBMhxE0ocxmxd29Z1owDwYD
+VR0TAQH/BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhvc3SHBH8AAAEwCgYIKoZI
+zj0EAwIDSQAwRgIhAN5mttd8KPTdtsLYR7/Ay1JeFp1MYFnyegjj9GZ1sB+kAiEA
+67PXZcNrQe2gA2Si5X85/OkJDJAXGktSUhFCxTg9RJE=
+-----END CERTIFICATE-----
+`;
+
+export const TEST_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg2yeisWWT0M99KHsU
+6fwyAwg+diPQEtuQDg0uMHLPRbKhRANCAAQMmZzvZW74tLNQtO+/V96Qmn+xXPMK
+obVp1fvdSJZX3Lt+HMYQrQkgcxYzymYv86DZm9ST00THl3MoF5/pqzOK
+-----END PRIVATE KEY-----
+`;

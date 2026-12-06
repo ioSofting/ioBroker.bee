@@ -2,6 +2,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import WebSocket from 'ws';
 import type { AccessInstance, AccessKind, TunnelRequest } from './protocol';
+import { agentFor, type Agents } from './traffic';
 import { CLOSE, Mux, REFUSE_HEADER, type TunnelStream } from './tunnel';
 import type { Timers } from './util';
 
@@ -144,6 +145,8 @@ export interface TunnelClientOptions {
     refusal: string | null;
     /** Trusted CAs for the server certificate */
     ca: string[];
+    /** Agents that count the bytes of the WebSocket (TrafficMeter) */
+    agents?: Agents;
     log: ioBroker.Logger;
     timers: Timers;
     onEnd: (client: TunnelClient, reason: string) => void;
@@ -213,6 +216,7 @@ export class TunnelClient {
         const ws = new WebSocket(this.req.url, {
             headers,
             ca: this.opts.ca,
+            agent: agentFor(this.opts.agents, this.req.url),
             handshakeTimeout: 30_000,
             // mobile data: compress, but cheaply (level 1) for the CPU of the device
             perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 1 } },

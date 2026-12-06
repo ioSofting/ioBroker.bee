@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { MAX_LOG_UPLOAD_BYTES, type LogFile } from './protocol';
+import { agentFor, type Agents } from './traffic';
 
 /**
  * Log files of ioBroker for the fleet management: the agent lists them (command logList) and uploads one
@@ -157,6 +158,7 @@ function limiter(max: number, count: (n: number) => void): Transform {
  * @param url upload URL of the own server (checked by the caller)
  * @param ticket one-time ticket of the server
  * @param ca trusted CAs for the certificate of the server
+ * @param agents agents that count the bytes (TrafficMeter)
  * @returns the bytes sent
  */
 export async function uploadLog(
@@ -164,6 +166,7 @@ export async function uploadLog(
     url: string,
     ticket: string,
     ca: string[],
+    agents?: Agents,
 ): Promise<number> {
     const u = new URL(url);
     const name = typeof file === 'string' ? basename(file) : file.name;
@@ -172,6 +175,7 @@ export async function uploadLog(
         method: 'POST',
         ca: ca.length ? ca : undefined,
         timeout: 120_000,
+        agent: agentFor(agents, u),
         headers: {
             authorization: `Bearer ${ticket}`,
             'content-type': 'application/gzip',

@@ -49,6 +49,7 @@ import {
     writeRestoreVerdict,
     type RestoreMarker,
 } from './lib/restore';
+import { runConfigCommand, type ConfigAnswer } from './lib/configCommand';
 import { consoleUser, findScript, MAX_SHELLS, startShell } from './lib/console';
 import {
     findGateway,
@@ -104,11 +105,13 @@ import { preflight, type Condition } from './lib/preflight';
 import { repoCatalog, repoInfo, type RepoCatalog } from './lib/repo';
 import {
     normalizeComment,
+    normalizeTelemetry,
     PROTOCOL_VERSION,
     type AccessKind,
     type AgentCommand,
     type BackupRequest,
     type BackupResult,
+    type ConfigRequest,
     type ControlMessage,
     type DesiredMessage,
     type EnrollResponse,
@@ -123,7 +126,10 @@ import {
     type ReplyMessage,
     type RestoreRequest,
     type ResultMessage,
+    type SampleBatch,
+    type SampleGroup,
     type StateMessage,
+    type TelemetrySettings,
     type LanTarget,
     type TunnelRequest,
 } from './lib/protocol';
@@ -137,6 +143,15 @@ import {
     TunnelClient,
     type AccessTarget,
 } from './lib/remote';
+import {
+    ownValueSettings,
+    readOwnValues,
+    sampleFields,
+    Telemetry,
+    telemetryInfo,
+    type OwnValueSetting,
+} from './lib/telemetry';
+import { TrafficMeter } from './lib/traffic';
 import { Transport, trustedCas } from './lib/transport';
 import { CONSOLE, consoleMessage, metaPort, type TunnelStream } from './lib/tunnel';
 import { diffFlat, flatten, readJson, writeJsonAtomic } from './lib/util';
@@ -202,6 +217,11 @@ interface BeeConfig {
     /** ...from states: the latitude, or both in one; the longitude */
     positionLatId: string;
     positionLonId: string;
+    /**
+     * Values of the owner the agent measures and sends (table "Eigene Werte": state, name, unit, decimals, key); a
+     * line is the consent. Measured only as often as the fleet management sets it (DesiredMessage.telemetry).
+     */
+    ownValues: unknown;
     heartbeatMinutes: number;
     checkMinutes: number;
     keepaliveSeconds: number;
@@ -257,6 +277,16 @@ class BeeAdapter extends utils.Adapter {
     private uuid = '';
     private errorLog: { ts: number; from: string; message: string }[] = [];
     private errorsSinceHeartbeat = 0;
+    /** Error log lines since the previous sample of the group system (telemetry) */
+    private errorsSinceSample = 0;
+    /** Measuring and sending as the fleet management sets it (lib/telemetry); also the heartbeat without that */
+    private telemetry: Telemetry | null = null;
+    /** Bytes of the agent and of the system for the state message */
+    private readonly traffic = new TrafficMeter();
+    /** The values of the owner (table "Eigene Werte") */
+    private ownValues: OwnValueSetting[] = [];
+    /** The values of now for the state messages of one sending (several if many samples are due) */
+    private stateNow: Promise<StateMessage> | null = null;
     private reconciling = false;
     /** A command of the fleet management is being carried out (one at a time) */
     private commandRunning = false;
@@ -267,8 +297,8 @@ class BeeAdapter extends utils.Adapter {
     private logUploading = false;
     /** The fleet backup runs (command backup) */
     private backupRunning = false;
-    /** The CPU times at the previous heartbeat */
-    private cpuMark: CpuTimes | null = null;
+    /** The CPU times at the previous heartbeat, and at the previous sample of the group system */
+    private readonly cpuMarks: Record<'heartbeat' | 'sample', CpuTimes | null> = { heartbeat: null, sample: null };
     /** "no valid position" is in the log already */
     private positionWarned = false;
     /** A restore of a fleet backup was started and has no outcome yet (restore.json, command restore) */
@@ -334,7 +364,7 @@ class BeeAdapter extends utils.Adapter {
                 `Another enrollment token is set: device ${stored.deviceId} (tenant ${stored.tenantId}, asset ${stored.assetId}) is given up, the agent enrolls anew`,
             );
             // what came from the old asset must not act on the new one; device.json goes on success
-            for (const file of ['desired.json', 'control.json', 'tunnels.json']) {
+            for (const file of ['desired.json', 'control.json', 'tunnels.json', 'samples.jsonl']) {
                 await rm(join(this.dataDir, file), { force: true });
             }
         }
@@ -386,6 +416,7 @@ class BeeAdapter extends utils.Adapter {
         await this.subscribeForeignObjectsAsync('system.config');
         await this.readRepos();
         await this.updateInfoStates();
+        await this.startTelemetry();
         this.ai = new AiAccessManager({
             settings: this.config,
             nodeVersion: process.versions.node,
@@ -414,9 +445,7 @@ class BeeAdapter extends utils.Adapter {
         }
 
         this.intervals.push(this.setInterval(() => void this.jobs?.poll(), 2000));
-        this.intervals.push(
-            this.setInterval(() => void this.heartbeat(), (this.config.heartbeatMinutes || 60) * 60_000),
-        );
+        // the heartbeat is in lib/telemetry: at the interval of the instance, or as the fleet management sets it
         this.intervals.push(
             this.setInterval(
                 () => {
@@ -436,6 +465,8 @@ class BeeAdapter extends utils.Adapter {
             this.clearTimeout(this.enrollTimer);
             this.clearTimeout(this.monitorSendTimer);
             this.hostExec.stop();
+            // the samples not sent yet stay in samples.jsonl
+            await Promise.race([this.telemetry?.stop(), wait(300, undefined, { ref: false })]);
             // the sessions stay in tunnels.json and are resumed after the restart
             for (const client of [...this.tunnels.values()]) {
                 client.stop('agent stops');
@@ -512,12 +543,13 @@ class BeeAdapter extends utils.Adapter {
 
     private startTransport(): void {
         const transport = new Transport(this.creds!, {
-            keepalive: this.config.keepaliveSeconds || 300,
+            keepalive: this.keepalive(),
             log: this.log,
             timers: this,
+            traffic: this.traffic,
         });
         this.transport = transport;
-        transport.on('connected', () => void this.onConnected());
+        transport.on('connected', planned => void this.onConnected(planned));
         transport.on('disconnected', () => {
             void this.setState('info.connection', false, true);
         });
@@ -528,12 +560,20 @@ class BeeAdapter extends utils.Adapter {
         transport.start();
     }
 
-    private async onConnected(): Promise<void> {
-        this.log.info('Connected to beekeeper');
+    /**
+     * Connected to the broker
+     *
+     * @param planned a reconnect of the agent itself for a new keepalive: the server has the inventory and results
+     */
+    private async onConnected(planned = false): Promise<void> {
+        this.log.info(planned ? 'Connected to beekeeper again (new keepalive)' : 'Connected to beekeeper');
         await this.setState('info.connection', true, true);
         await this.setState('info.status', `Verbunden mit ${hostOf(this.creds?.mqttUrl)}`, true);
         await this.heartbeat();
-        await this.sendInventory(true);
+        await this.sendInventory(!planned);
+        if (planned) {
+            return;
+        }
         // results produced while offline
         if (this.jobs?.job) {
             await this.reportJob(this.jobs.job);
@@ -549,6 +589,7 @@ class BeeAdapter extends utils.Adapter {
     private async onDesired(msg: DesiredMessage | null): Promise<void> {
         this.desired = msg;
         await writeJsonAtomic(join(this.dataDir, 'desired.json'), msg);
+        this.applyTelemetry();
         this.log.info(
             msg?.profile
                 ? `Desired state: ${msg.profile.name} (${msg.mode}${msg.retry ? `, retry ${msg.retry}` : ''})`
@@ -592,6 +633,8 @@ class BeeAdapter extends utils.Adapter {
         } else if (msg.ref && msg.cmd === 'visProjects') {
             // only reads: also during a job or another command
             await this.visProjectsCommand(msg.ref);
+        } else if (msg.ref && msg.cmd === 'config') {
+            await this.configCommand(msg.ref, msg.by || 'Flottenverwaltung', msg.config);
         } else if (msg.ref && msg.cmd === 'logList') {
             // only reads: also during a job or another command
             await this.logListCommand(msg.ref, msg.host);
@@ -874,6 +917,59 @@ class BeeAdapter extends utils.Adapter {
         await this.transport?.publish('reply', msg);
     }
 
+    /**
+     * The configuration of an instance for the portal (command config, lib/configCommand): a read also during a job
+     * or another command; a write not, and only one at a time. Instance objects are the same for every host of the
+     * system: JobMessage.host does not matter.
+     *
+     * @param ref reference of the command
+     * @param by who asked
+     * @param req the request of the server
+     */
+    private async configCommand(ref: string, by: string, req: ConfigRequest | undefined): Promise<void> {
+        const write = req?.action === 'write';
+        let busy = '';
+        let mine = false;
+        let answer: ConfigAnswer;
+        try {
+            if (write) {
+                if (this.reconciling || this.jobs?.isActive()) {
+                    busy = 'Während eines Auftrags (Update) nicht möglich';
+                } else if (this.restoring) {
+                    busy = 'Es wird gerade eine Sicherung eingespielt';
+                } else if (
+                    this.commandRunning ||
+                    (await adapterCommandState(adapterCommandPaths(this.dataDir))) === null
+                ) {
+                    busy = 'Es läuft schon ein Befehl';
+                } else {
+                    this.commandRunning = mine = true;
+                }
+            }
+            answer = busy ? { state: 'error', message: busy } : await runConfigCommand(this, req);
+        } catch (e) {
+            answer = { state: 'error', message: e.message };
+        } finally {
+            if (mine) {
+                this.commandRunning = false;
+            }
+        }
+        const what = `Configuration of ${typeof req?.instance === 'string' ? req.instance.slice(0, 100) : '?'}`;
+        if (answer.state === 'error') {
+            // the messages name paths, never values
+            this.log.warn(`${what} for ${by}: ${answer.message}`);
+        } else if (write) {
+            const paths = (req?.changes ?? []).map(c => c.path);
+            this.log.info(
+                `${what}: ${paths.length} changes on request of ${by} (fleet management): ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''}`,
+            );
+        } else {
+            this.log.info(`${what} read on request of ${by} (fleet management)`);
+        }
+        const msg: ReplyMessage = { v: PROTOCOL_VERSION, ts: Date.now(), ref, ...answer };
+        await this.transport?.publish('reply', msg);
+    }
+
     /** Uploads a log file to the own server, one at a time */
     /** A log file of another host, as it is */
     private async remoteLog(host: string, name: unknown): Promise<{ name: string; data: Buffer }> {
@@ -987,6 +1083,7 @@ class BeeAdapter extends utils.Adapter {
                 onPart: (done, total) => void this.reply(ref, 'running', `Hochladen ${done} von ${total}`),
                 stopped: () => this.unloading,
                 log: text => this.log.info(`Fleet backup: ${text}`),
+                agents: this.traffic.agents,
             });
             const inv = await this.inventory(false);
             const plainSize = (await stat(archive)).size;
@@ -1094,6 +1191,7 @@ class BeeAdapter extends utils.Adapter {
                 },
                 stopped: () => this.unloading,
                 log: text => this.log.info(`Fleet restore: ${text}`),
+                agents: this.traffic.agents,
             });
             await this.reply(ref, 'running', 'Sicherung wird entschlüsselt und geprüft');
             const archive = join(dir, `${req.id}.tar.gz`);
@@ -1307,7 +1405,13 @@ class BeeAdapter extends utils.Adapter {
                 `Log file ${req.file}${target.remote ? ` of ${target.name}` : ''} is uploaded on request of ${by} (fleet management)`,
             );
             await this.reply(ref, 'running', `${req.file} wird komprimiert übertragen`);
-            const bytes = await uploadLog(file, req.url, req.ticket, trustedCas(this.creds?.ca || ''));
+            const bytes = await uploadLog(
+                file,
+                req.url,
+                req.ticket,
+                trustedCas(this.creds?.ca || ''),
+                this.traffic.agents,
+            );
             await this.reply(ref, 'done', `${req.file}: ${(bytes / 1024 / 1024).toFixed(1)} MB übertragen`);
         } catch (e) {
             this.log.warn(`Log file ${String(req?.file)} for ${by}: ${e.message}`);
@@ -1554,6 +1658,7 @@ class BeeAdapter extends utils.Adapter {
             file = await ensurePackage(join(this.dataDir, 'packages'), req.tarball, {
                 serverUrls: [this.config.enrollUrl, this.creds?.mqttUrl || ''],
                 ca: trustedCas(this.creds?.ca || ''),
+                agents: this.traffic.agents,
             });
         }
         const step = adapterStep(req.name, req.version, installed, !!file);
@@ -2078,6 +2183,7 @@ class BeeAdapter extends utils.Adapter {
             ...(lan && !refusal ? { handler: (stream: TunnelStream) => this.openLan(t, lan, stream) } : {}),
             refusal,
             ca: trustedCas(this.creds?.ca || ''),
+            agents: this.traffic.agents,
             log: this.log,
             timers: this,
             onEnd: (c, reason) => {
@@ -2230,6 +2336,7 @@ class BeeAdapter extends utils.Adapter {
             'repoUpdate',
             'visProjects',
             'backup',
+            'config',
             ...(this.canRestore ? (['restore'] as const) : []),
         ];
         if (withHosts) {
@@ -2252,6 +2359,12 @@ class BeeAdapter extends utils.Adapter {
         if (repo) {
             inv.repo = repo;
         }
+        inv.telemetry = telemetryInfo({
+            own: this.ownValues,
+            position: this.positionAllowed(),
+            signal: !!this.config.signalStateId,
+            applied: this.telemetry?.applied ?? null,
+        });
         if (inv.commands.includes('osUpgrade')) {
             const updates = osUpdatesFrom(
                 await this.getForeignStateAsync(`system.host.${this.host}.osPackageUpdates`),
@@ -2393,32 +2506,175 @@ class BeeAdapter extends utils.Adapter {
         this.lastFlat = flat;
     }
 
+    // ------------------------------------------------------------------ state messages, measuring and sending
+
+    /** The heartbeat: a state message with the samples that are due (lib/telemetry), also on connect */
     private async heartbeat(): Promise<void> {
-        const disk = await diskInfo(this.dataDir);
-        let signal: number | null = null;
-        if (this.config.signalStateId) {
-            const s = await this.getForeignStateAsync(this.config.signalStateId);
-            signal = typeof s?.val === 'number' ? s.val : null;
+        await this.telemetry?.send();
+    }
+
+    /** Measures and sends as the desired state says (DesiredMessage.telemetry); without it, as before */
+    private async startTelemetry(): Promise<void> {
+        this.ownValues = ownValueSettings(this.config.ownValues);
+        const listed = Array.isArray(this.config.ownValues)
+            ? (this.config.ownValues as { stateId?: unknown }[]).filter(
+                  r => typeof r?.stateId === 'string' && r.stateId.trim(),
+              ).length
+            : 0;
+        if (listed > this.ownValues.length) {
+            this.log.warn(`Own values: only the first ${this.ownValues.length} of ${listed} are measured`);
         }
+        await this.traffic.start();
+        this.telemetry = new Telemetry({
+            file: join(this.dataDir, 'samples.jsonl'),
+            timers: this,
+            log: this.log,
+            heartbeatMs: (this.config.heartbeatMinutes || 60) * 60_000,
+            measure: group => this.measure(group),
+            fields: () => sampleFields({ own: this.ownValues, position: this.positionAllowed() }),
+            publish: (samples, part) => this.publishState(samples, part),
+        });
+        await this.telemetry.start(this.telemetrySettings());
+        this.logTelemetry();
+    }
+
+    /** The settings of the fleet management for measuring and sending; null: none */
+    private telemetrySettings(): TelemetrySettings | null {
+        return normalizeTelemetry(this.desired?.telemetry);
+    }
+
+    /** Keepalive of MQTT: as the fleet management sets it, else of the instance */
+    private keepalive(): number {
+        return this.telemetrySettings()?.keepalive ?? (this.config.keepaliveSeconds || 300);
+    }
+
+    /** A new desired state: other settings restart the timers (and the inventory says so); the keepalive follows */
+    private applyTelemetry(): void {
+        if (this.telemetry?.apply(this.telemetrySettings())) {
+            this.cpuMarks.sample = null;
+            this.errorsSinceSample = 0;
+            this.logTelemetry();
+            void this.sendInventory(false);
+        }
+        this.transport?.setKeepalive(this.keepalive());
+    }
+
+    private logTelemetry(): void {
+        const s = this.telemetry?.applied;
+        if (!s) {
+            this.log.info(
+                `Heartbeat every ${this.config.heartbeatMinutes || 60} min (no settings of the fleet management)`,
+            );
+            return;
+        }
+        const groups = Object.entries(s.sample)
+            .filter(([, seconds]) => seconds > 0)
+            .map(([group, seconds]) => `${group} ${seconds} s`);
+        this.log.info(
+            `Link ${s.link}: measuring ${groups.join(', ') || 'nothing'}, sending every ${s.send} s, keepalive ${s.keepalive} s${s.minDistance ? `, new position after ${s.minDistance} m` : ''}${this.ownValues.length ? `, ${this.ownValues.length} own values` : ''}`,
+        );
+    }
+
+    /**
+     * One state message: the values of now, the samples (lib/telemetry) and the bytes since the previous one. The
+     * error count and the bytes start again only once it went out.
+     *
+     * @param samples samples that are due
+     * @param part 0 for the first message of a sending; the values of now are measured once for all of them
+     * @returns true once the broker has it
+     */
+    private async publishState(samples: SampleBatch | undefined, part: number): Promise<boolean> {
+        if (!this.transport?.connected) {
+            return false;
+        }
+        if (part === 0 || !this.stateNow) {
+            this.stateNow = this.stateValues();
+        }
+        const now = await this.stateNow;
+        const errors = this.errorsSinceHeartbeat;
+        const traffic = await this.traffic.reading();
         const msg: StateMessage = {
+            ...now,
+            ts: Date.now(),
+            logErrors: errors,
+            traffic: traffic.count,
+            ...(samples ? { samples } : {}),
+        };
+        if (!(await this.transport.publish('state', msg))) {
+            return false;
+        }
+        this.errorsSinceHeartbeat = Math.max(0, this.errorsSinceHeartbeat - errors);
+        this.traffic.commit(traffic);
+        return true;
+    }
+
+    /** The values of now for the state message, as in the heartbeat before 0.12.0 */
+    private async stateValues(): Promise<StateMessage> {
+        const disk = await diskInfo(this.dataDir);
+        return {
             v: PROTOCOL_VERSION,
             ts: Date.now(),
             online: true,
             agentVersion: this.version,
             uptime: Math.round(os.uptime()),
             load: Math.round(os.loadavg()[0] * 100) / 100,
-            cpu: (await this.cpuSinceHeartbeat()) ?? undefined,
+            cpu: (await this.cpuSince('heartbeat')) ?? undefined,
             memFree: os.freemem(),
             diskFree: disk?.free,
             temperature: (await cpuTemperature()) ?? undefined,
-            logErrors: this.errorsSinceHeartbeat,
             jobState: this.jobs?.job?.state,
-            signal,
+            signal: this.config.signalStateId ? await this.signal() : null,
             position: await this.position(),
             sdWrites: await sdWrites(),
         };
-        this.errorsSinceHeartbeat = 0;
-        await this.transport?.publish('state', msg);
+    }
+
+    /**
+     * Measures a group for the samples (SAMPLE_FIELDS)
+     *
+     * @param group the group
+     * @returns null if it is not measured here: position not allowed, no state for the signal, no own values
+     */
+    private async measure(group: SampleGroup): Promise<Record<string, number | null> | null> {
+        switch (group) {
+            case 'system': {
+                const logErrors = this.errorsSinceSample;
+                this.errorsSinceSample = 0;
+                return {
+                    uptime: Math.round(os.uptime()),
+                    load: os.loadavg()[0],
+                    cpu: await this.cpuSince('sample'),
+                    memFree: os.freemem(),
+                    logErrors,
+                };
+            }
+            case 'disk':
+                return { diskFree: (await diskInfo(this.dataDir))?.free ?? null, sdWrites: await sdWrites() };
+            case 'temperature':
+                return { temperature: await cpuTemperature() };
+            case 'position': {
+                const p = await this.position();
+                return p === undefined ? null : { lat: p?.lat ?? null, lon: p?.lon ?? null };
+            }
+            case 'signal':
+                return this.config.signalStateId ? { signal: await this.signal() } : null;
+            case 'own':
+                return this.ownValues.length
+                    ? await readOwnValues(this.ownValues, id => this.getForeignStateAsync(id))
+                    : null;
+        }
+        return null;
+    }
+
+    /** The value of the state with the signal quality, if it is a number */
+    private async signal(): Promise<number | null> {
+        const s = await this.getForeignStateAsync(this.config.signalStateId);
+        return typeof s?.val === 'number' ? s.val : null;
+    }
+
+    /** The owner allows the position (tab Position) */
+    private positionAllowed(): boolean {
+        return this.config.positionSource === 'system' || this.config.positionSource === 'states';
     }
 
     /**
@@ -2427,7 +2683,7 @@ class BeeAdapter extends utils.Adapter {
      */
     private async position(): Promise<GeoPosition | null | undefined> {
         const source = this.config.positionSource;
-        if (source !== 'system' && source !== 'states') {
+        if (!this.positionAllowed()) {
             return undefined;
         }
         let position: GeoPosition | null = null;
@@ -2470,15 +2726,18 @@ class BeeAdapter extends utils.Adapter {
         return position;
     }
 
-    /** Use of the CPU since the previous heartbeat; at the first one, or right after one, over a second */
-    private async cpuSinceHeartbeat(): Promise<number | null> {
-        let from = this.cpuMark;
+    /**
+     * Use of the CPU since the previous heartbeat, or since the previous sample of the group system; at the first
+     * one, or right after one, over a second
+     */
+    private async cpuSince(which: 'heartbeat' | 'sample'): Promise<number | null> {
+        let from = this.cpuMarks[which];
         if (!from || Date.now() - from.ts < 10_000) {
             from = cpuTimes();
             await new Promise(r => setTimeout(r, 1000));
         }
         const to = cpuTimes();
-        this.cpuMark = to;
+        this.cpuMarks[which] = to;
         return cpuPercent(from, to);
     }
 
@@ -2487,6 +2746,7 @@ class BeeAdapter extends utils.Adapter {
             return;
         }
         this.errorsSinceHeartbeat++;
+        this.errorsSinceSample++;
         this.errorLog.push({ ts: Date.now(), from: msg.from, message: String(msg.message) });
         if (this.errorLog.length > 500) {
             this.errorLog.splice(0, this.errorLog.length - 500);
@@ -2778,6 +3038,7 @@ class BeeAdapter extends utils.Adapter {
                 files[adapter] = await ensurePackage(join(this.dataDir, 'packages'), tarball, {
                     serverUrls: [this.config.enrollUrl, this.creds?.mqttUrl || ''],
                     ca: trustedCas(this.creds?.ca || ''),
+                    agents: this.traffic.agents,
                 });
             } catch (e) {
                 const reason = `Paket für ${adapter} nicht ladbar: ${e.message}`;

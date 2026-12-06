@@ -320,7 +320,7 @@
             "items": {
                 "_positionText": {
                     "type": "staticText",
-                    "text": "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat.",
+                    "text": "The fleet management can show this system on a map. This is off until you allow it here. Then the agent sends the position with every heartbeat (tab Advanced, by default once an hour), or as often as the fleet management sets it for the kind of connection of this asset (a new position only after a move of the distance set there); the fleet management keeps it as long as the other operating values (by default 30 days) and shows the route from it. Switching it off again deletes the position and the route there with the next heartbeat; positions measured but not sent yet are no longer sent.",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -537,12 +537,87 @@
                 }
             }
         },
+        "ownValues": {
+            "type": "panel",
+            "label": "Own values",
+            "items": {
+                "_ownValuesText": {
+                    "type": "staticText",
+                    "text": "Values of this system that the fleet management may record, e.g. the voltage of a battery or the level of a tank. Each line is a state that the agent measures and sends to the fleet management, which shows the values in the portal: only while the line is here, and nothing without lines. How often it measures and sends is set by the fleet management for the kind of connection of this asset (normal, mobile, radio); without that setting nothing is recorded. Numbers only: true and false count as 1 and 0, anything else as no value. The key names the value in the fleet management (a-z, 0-9 and _); empty: made from the name. Keep it when you rename a value, so that its history stays together. At most 20 values.",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "ownValues": {
+                    "type": "table",
+                    "label": "Values",
+                    "uniqueColumns": ["name"],
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "items": [
+                        {
+                            "type": "text",
+                            "attr": "name",
+                            "title": "Name",
+                            "maxLength": 60,
+                            "width": "22%"
+                        },
+                        {
+                            "type": "objectId",
+                            "attr": "stateId",
+                            "title": "State",
+                            "width": "34%"
+                        },
+                        {
+                            "type": "text",
+                            "attr": "unit",
+                            "title": "Unit",
+                            "maxLength": 20,
+                            "width": "10%"
+                        },
+                        {
+                            "type": "number",
+                            "attr": "decimals",
+                            "title": "Decimals",
+                            "min": 0,
+                            "max": 6,
+                            "default": 2,
+                            "width": "12%"
+                        },
+                        {
+                            "type": "text",
+                            "attr": "key",
+                            "title": "Key (optional)",
+                            "maxLength": 32,
+                            "width": "22%"
+                        }
+                    ]
+                }
+            }
+        },
         "advanced": {
             "type": "panel",
             "label": "Advanced",
             "items": {
+                "_telemetryText": {
+                    "type": "staticText",
+                    "text": "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
                 "heartbeatMinutes": {
                     "type": "number",
+                    "newLine": true,
                     "min": 5,
                     "label": "Heartbeat interval (min)",
                     "xs": 12,

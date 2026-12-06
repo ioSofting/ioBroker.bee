@@ -82,6 +82,14 @@ export interface StateMessage {
      * more); the server then forgets the last one and the route.
      */
     position?: GeoPosition | null;
+    /**
+     * The values measured since the previous state message, when the portal sets how often (DesiredMessage.telemetry,
+     * ioBroker.bee from 0.12.0), see SampleBatch. The fields above then carry the values of now, for the display and
+     * for older servers; the server keeps the samples instead of them. Missing: nothing measured meanwhile.
+     */
+    samples?: SampleBatch;
+    /** Bytes sent and received since the previous state message, see TrafficCount (ioBroker.bee from 0.12.0) */
+    traffic?: TrafficCount;
 }
 
 /** A position in decimal degrees (WGS 84) */
@@ -323,6 +331,11 @@ export interface Inventory {
     ai?: AiAccess;
     /** Commands this agent understands (JobMessage.cmd); missing: none */
     commands?: AgentCommand[];
+    /**
+     * The agent measures and sends as DesiredMessage.telemetry says (ioBroker.bee from 0.12.0), see TelemetryInfo.
+     * Missing: older agent, it sends a heartbeat at an interval of its own. Not part of the history.
+     */
+    telemetry?: TelemetryInfo;
     /**
      * The other hosts of this ioBroker system (multihost), see HostInventory; the agent runs on the host of
      * `hostname` and maintains these through js-controller (command 'hosts'). Empty: a single host. Missing: older
@@ -594,7 +607,9 @@ export type InstanceAction = 'start' | 'stop' | 'restart';
  * Commands from the asset detail an agent may understand (Inventory.commands). hosts: the agent reports the other
  * hosts of the system (Inventory.hosts) and carries out commands there (JobMessage.host). controller: js-controller
  * can upgrade itself (ioBroker.bee from 0.5.0, Linux, js-controller 5 or newer). backup: the fleet backup
- * (ioBroker.bee from 0.7.0, JobMessage.backup).
+ * (ioBroker.bee from 0.7.0, JobMessage.backup). config: the configuration of instances, read and changed from the portal
+ * (ioBroker.bee from 0.12.0, JobMessage.config). files: text files the owner allowed, read and changed from the portal
+ * (bee-linux from 0.6.0, JobMessage.files).
  */
 export type AgentCommand =
     | 'instance'
@@ -614,7 +629,9 @@ export type AgentCommand =
     | 'unit'
     | 'controller'
     | 'backup'
-    | 'restore';
+    | 'restore'
+    | 'config'
+    | 'files';
 
 /**
  * Command 'software' (since agent 0.2.7): removeAdapter removes an adapter with all its instances (not the agent,
@@ -716,6 +733,12 @@ export interface DesiredMessage {
      * job once it is uploaded (ioBroker.bee from 0.9.0)
      */
     fleetBackup?: boolean;
+    /**
+     * How the asset is connected and how often the agent measures and sends, as set in the portal (server from
+     * December 2026), see TelemetrySettings. Missing: not set, the agent keeps its own settings (an older server, or
+     * nobody chose it): the hash of the desired state stays as it was for those assets.
+     */
+    telemetry?: TelemetrySettings;
 }
 
 export interface ControlMessage {
@@ -776,7 +799,13 @@ export interface JobMessage {
         | 'unit'
         | 'controller'
         | 'backup'
-        | 'restore';
+        | 'restore'
+        | 'config'
+        | 'files';
+    /** For cmd 'config' (ioBroker.bee from 0.12.0) */
+    config?: ConfigRequest;
+    /** For cmd 'files' (bee-linux from 0.6.0) */
+    files?: FilesRequest;
     /** For cmd 'backup' */
     backup?: BackupRequest;
     /** For cmd 'restore' (since agent 0.8.0) */
@@ -845,6 +874,17 @@ export interface ReplyMessage {
     mcp?: McpReply;
     /** For cmd 'backup', with done and with an error about the size */
     backup?: BackupResult;
+    /**
+     * For cmd 'config' and 'files' with read: what is on the device (config: stableJson of the instance object with
+     * masked secrets; files: the text of the file)
+     */
+    content?: string;
+    /** For cmd 'config' and 'files' with read and write: sha256 (hex) of the content now on the device */
+    hash?: string;
+    /** For cmd 'files' with read and write: modification time of the file (ms) */
+    mtime?: number;
+    /** For cmd 'files' with list */
+    editable?: EditableFiles;
 }
 
 /**
@@ -1143,4 +1183,543 @@ export interface EnrollResponse {
 export interface EnrollError {
     error: 'rejected' | 'rate-limited' | 'invalid';
     reason: string;
+}
+
+// ---------------------------------------------------------------------------------- configuration and files
+
+/**
+ * Configurations and files are edited in the portal without a connection to the device: one read, then only the
+ * changes go back. This is for slow links (radio) as well, where the web interface of admin is no option. The
+ * portal keeps what it read; a write names what it was based on, and the agent refuses it if the device has
+ * something else there by now.
+ */
+
+/** Largest instance object or file the agents send or write: bytes in UTF-8 */
+export const MAX_CONFIG_SIZE = 512 * 1024;
+
+/**
+ * Command 'config' (ioBroker.bee from 0.12.0).
+ * read: the instance object system.adapter.<instance> as stored (not through getForeignObject, which leaves out
+ * protectedNative for other adapters) without ts, from and user, secrets masked (maskSecrets), as stableJson in
+ * ReplyMessage.content with its hash. The settings of bee itself are only read: they are the consent of the owner.
+ * write: the changes, each with the value the portal saw there (in the masked object). The agent refuses all of
+ * them if one of these values is no longer what is on the device or a path is not allowed (configPathAllowed);
+ * otherwise it puts back the secrets that stay masked (a mask names where the secret was, so a row of a table may
+ * move), encrypts new values of encryptedNative, writes the object (js-controller restarts the instance) and answers
+ * with the hash of the new masked object.
+ */
+export interface ConfigRequest {
+    action: 'read' | 'write';
+    /** e.g. "hm-rpc.0" (INSTANCE_ID) */
+    instance: string;
+    /** For write */
+    changes?: ConfigChange[];
+}
+
+/** One change of an instance object: at path (JSON pointer, e.g. "/native/port") */
+export interface ConfigChange {
+    path: string;
+    /** What the portal saw there; missing: nothing */
+    old?: unknown;
+    /** The new value; missing: remove it */
+    value?: unknown;
+}
+
+/**
+ * Command 'files' (bee-linux from 0.6.0): text files below what the owner allowed in /etc/bee-linux/files.conf
+ * (through the helper bee-root, as root). list: the allowed paths and the files in them (ReplyMessage.editable).
+ * read: one file (ReplyMessage.content, hash, mtime). write: an edit of the content the portal read (`base`, the
+ * hash; '' for a new file in an allowed folder); the agent refuses it if the file has another hash by now or the
+ * result does not have `hash`, keeps owner and mode, and answers with the new hash and mtime.
+ */
+export interface FilesRequest {
+    action: 'list' | 'read' | 'write';
+    /** For read and write: an absolute path */
+    path?: string;
+    /** For write */
+    edit?: TextEdit;
+}
+
+/**
+ * A change of a text: from `at` remove `remove` characters and put `insert` there (positions in UTF-16 code units, as
+ * JavaScript counts them); base: sha256 of the text before (hex, of its UTF-8); hash: sha256 of the text after
+ */
+export interface TextEdit {
+    base: string;
+    at: number;
+    remove: number;
+    insert: string;
+    hash: string;
+}
+
+/** A file the portal may edit */
+export interface EditableFile {
+    path: string;
+    size: number;
+    /** ms */
+    mtime: number;
+}
+
+/** What the owner allowed (files and folders of files.conf) and the files in it */
+export interface EditableFiles {
+    roots: string[];
+    files: EditableFile[];
+    /** More files than listed */
+    truncated?: boolean;
+}
+
+/** Applies a TextEdit (without the check of the hashes) */
+export function applyTextEdit(text: string, edit: Pick<TextEdit, 'at' | 'remove' | 'insert'>): string {
+    const fits =
+        Number.isInteger(edit.at) &&
+        Number.isInteger(edit.remove) &&
+        edit.at >= 0 &&
+        edit.remove >= 0 &&
+        edit.at + edit.remove <= text.length;
+    if (!fits) {
+        throw new Error('Die Änderung passt nicht zum Inhalt');
+    }
+    return text.slice(0, edit.at) + edit.insert + text.slice(edit.at + edit.remove);
+}
+
+/** JSON with the keys of every object sorted, without spaces: the same text for the same content on every side */
+export function stableJson(value: unknown): string {
+    return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value: unknown): unknown {
+    if (Array.isArray(value)) {
+        return value.map(sortKeys);
+    }
+    if (value && typeof value === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const key of Object.keys(value).sort()) {
+            const v = (value as Record<string, unknown>)[key];
+            if (v !== undefined) {
+                out[key] = sortKeys(v);
+            }
+        }
+        return out;
+    }
+    return value;
+}
+
+/** Start of a masked secret; the rest is the JSON pointer of the secret in the masked object */
+export const SECRET_MASK = '$/bee-secret:';
+
+/** Parts of a JSON pointer ("/native/a~1b" -> ["native", "a/b"]) */
+export function pointerParts(path: string): string[] {
+    if (path === '') {
+        return [];
+    }
+    if (!path.startsWith('/')) {
+        throw new Error(`Kein JSON-Pointer: ${path}`);
+    }
+    return path
+        .slice(1)
+        .split('/')
+        .map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+}
+
+/** JSON pointer of parts */
+export function pointerOf(parts: (string | number)[]): string {
+    return parts.map(p => `/${String(p).replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
+}
+
+/** The value at a JSON pointer; undefined: not there */
+export function pointerGet(obj: unknown, path: string): unknown {
+    let cur: unknown = obj;
+    for (const part of pointerParts(path)) {
+        if (Array.isArray(cur)) {
+            if (!/^(0|[1-9]\d*)$/.test(part)) {
+                return undefined;
+            }
+            cur = cur[Number(part)];
+        } else if (cur && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part)) {
+            cur = (cur as Record<string, unknown>)[part];
+        } else {
+            return undefined;
+        }
+    }
+    return cur;
+}
+
+/**
+ * What a change of an instance object may touch: what is below common and native, but not what the installation
+ * decides (name, version, where it came from)
+ */
+export function configPathAllowed(path: string): boolean {
+    let parts: string[];
+    try {
+        parts = pointerParts(path);
+    } catch {
+        return false;
+    }
+    if (parts.length < 2 || (parts[0] !== 'common' && parts[0] !== 'native')) {
+        return false;
+    }
+    if (parts.some(p => p === '__proto__' || p === 'constructor' || p === 'prototype')) {
+        return false;
+    }
+    return !(parts[0] === 'common' && ['name', 'version', 'installedVersion', 'installedFrom'].includes(parts[1]));
+}
+
+/**
+ * Applies the changes to a copy of the object (without the check of `old`): sets the value, or removes the key if
+ * `value` is missing; parents that are missing become objects. An element of an array is only replaced, never
+ * removed (a change of the length replaces the whole array).
+ */
+export function applyConfigChanges<T>(obj: T, changes: ConfigChange[]): T {
+    const out = JSON.parse(JSON.stringify(obj)) as T;
+    for (const change of changes) {
+        const parts = pointerParts(change.path);
+        if (!parts.length) {
+            throw new Error('Das ganze Objekt lässt sich nicht ersetzen');
+        }
+        let cur: unknown = out;
+        for (let i = 0; i < parts.length - 1; i++) {
+            const part = parts[i];
+            const container = cur as Record<string, unknown>;
+            if (Array.isArray(container) && !/^(0|[1-9]\d*)$/.test(part)) {
+                throw new Error(`${change.path}: ${part} ist kein Index`);
+            }
+            const next = container[part];
+            if (!next || typeof next !== 'object') {
+                container[part] = {};
+            }
+            cur = container[part];
+        }
+        const last = parts[parts.length - 1];
+        const container = cur as Record<string, unknown>;
+        if (Array.isArray(container)) {
+            if (!/^(0|[1-9]\d*)$/.test(last) || Number(last) > container.length || !('value' in change)) {
+                throw new Error(`${change.path}: ein Element einer Liste lässt sich nur ersetzen`);
+            }
+            container[Number(last)] = change.value;
+        } else if ('value' in change) {
+            container[last] = change.value;
+        } else {
+            delete container[last];
+        }
+    }
+    return out;
+}
+
+/** Equal as JSON (order of keys does not matter) */
+export function sameJson(a: unknown, b: unknown): boolean {
+    return stableJson(a) === stableJson(b);
+}
+
+/**
+ * The changes from one object to another: per key of an object; an array of the same length per element, of another
+ * length as a whole. `old` is the value of `from` there.
+ */
+export function diffConfig(from: unknown, to: unknown, path: (string | number)[] = []): ConfigChange[] {
+    if (sameJson(from, to)) {
+        return [];
+    }
+    const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (isObj(from) && isObj(to)) {
+        const keys = [...new Set([...Object.keys(from), ...Object.keys(to)])].sort();
+        return keys.flatMap(k => diffConfig(from[k], to[k], [...path, k]));
+    }
+    if (path.length && Array.isArray(from) && Array.isArray(to) && from.length === to.length) {
+        return from.flatMap((v, i) => diffConfig(v, to[i], [...path, i]));
+    }
+    const change: ConfigChange = { path: pointerOf(path) };
+    if (from !== undefined) {
+        change.old = from;
+    }
+    if (to !== undefined) {
+        change.value = to;
+    }
+    return [change];
+}
+
+/**
+ * JSON pointers of the secrets of an instance object: what encryptedNative (and with `all` also protectedNative)
+ * names in native, through arrays (an entry "hosts.password" reaches the password of every row of the table hosts),
+ * where there is a string that is not empty; a list of strings there is a list of secrets, as js-controller encrypts
+ * each of them
+ */
+export function secretPaths(obj: unknown, all = true): string[] {
+    const o = obj as { native?: unknown; encryptedNative?: unknown; protectedNative?: unknown } | null;
+    if (!o || typeof o !== 'object' || !o.native || typeof o.native !== 'object') {
+        return [];
+    }
+    const names = [
+        ...(Array.isArray(o.encryptedNative) ? o.encryptedNative : []),
+        ...(all && Array.isArray(o.protectedNative) ? o.protectedNative : []),
+    ].filter((n): n is string => typeof n === 'string' && !!n);
+    const found = new Set<string>();
+    const walk = (cur: unknown, rest: string[], at: (string | number)[]): void => {
+        if (!cur || typeof cur !== 'object') {
+            return;
+        }
+        if (Array.isArray(cur)) {
+            cur.forEach((entry, i) => walk(entry, rest, [...at, i]));
+            return;
+        }
+        const [part, ...more] = rest;
+        const next = (cur as Record<string, unknown>)[part];
+        if (!more.length) {
+            if (typeof next === 'string' && next) {
+                found.add(pointerOf([...at, part]));
+            } else if (Array.isArray(next)) {
+                next.forEach((v, i) => typeof v === 'string' && v && found.add(pointerOf([...at, part, i])));
+            }
+            return;
+        }
+        walk(next, more, [...at, part]);
+    };
+    for (const name of names) {
+        walk(o.native, name.split('.'), ['native']);
+    }
+    return [...found].sort();
+}
+
+/** A copy of the instance object with each secret (secretPaths) replaced by SECRET_MASK and its JSON pointer */
+export function maskSecrets<T>(obj: T): T {
+    const paths = secretPaths(obj);
+    if (!paths.length) {
+        return obj;
+    }
+    return applyConfigChanges(
+        obj,
+        paths.map(path => ({ path, value: `${SECRET_MASK}${path}` })),
+    );
+}
+
+// ---------------------------------------------------------------- measuring and sending over slow links
+
+/**
+ * How the asset is connected, as set in the portal. It gives how often the agent measures and sends
+ * (TELEMETRY_PRESETS), and what the portal asks before it moves much data over the link: over radio no scheduled
+ * fleet backups, a new profile only after a release for the asset, large downloads only after a question.
+ */
+export type LinkKind = 'normal' | 'mobile' | 'radio';
+export const LINK_KINDS: LinkKind[] = ['normal', 'mobile', 'radio'];
+
+/** What the agent measures, each group with an interval of its own */
+export type SampleGroup = 'system' | 'disk' | 'temperature' | 'position' | 'signal' | 'own';
+export const SAMPLE_GROUPS: SampleGroup[] = ['system', 'disk', 'temperature', 'position', 'signal', 'own'];
+
+/**
+ * The fields of the samples per group, with their decimals (SampleSeries.d), as in StateMessage: uptime in s, load,
+ * cpu in percent (the mean since the sample before), memFree and diskFree in bytes (to the megabyte), logErrors since
+ * the sample before, sdWrites, temperature in °C, lat and lon in degrees (about a meter), signal. The values of the
+ * owner (group own) are "own.<key>" (OwnValue), with the decimals the owner set.
+ */
+export const SAMPLE_FIELDS: Record<Exclude<SampleGroup, 'own'>, Record<string, number>> = {
+    system: { uptime: 0, load: 2, cpu: 1, memFree: -6, logErrors: 0 },
+    disk: { diskFree: -6, sdWrites: 0 },
+    temperature: { temperature: 1 },
+    position: { lat: 5, lon: 5 },
+    signal: { signal: 1 },
+};
+
+/**
+ * How often the agent measures and sends (DesiredMessage.telemetry). It measures each group at whole multiples of
+ * its interval on its clock (so that the groups fall on the same times), keeps the samples, also across a restart,
+ * and sends them every `send` seconds packed in one state message (StateMessage.samples). Alerts of the monitoring
+ * rules, results and replies go at once as before.
+ */
+export interface TelemetrySettings {
+    link: LinkKind;
+    /** Seconds between two samples per group; 0: not measured. Position and own values only if the owner allows them */
+    sample: Record<SampleGroup, number>;
+    /** Seconds between two state messages with the samples collected meanwhile */
+    send: number;
+    /** A new position only after a move of at least so many meters; 0: at every sample */
+    minDistance: number;
+    /** Keepalive of MQTT in seconds: how often the connection is checked while nothing else goes over it */
+    keepalive: number;
+}
+
+/** Choices for the intervals in seconds */
+export const SAMPLE_INTERVALS = [0, 60, 300, 900, 1800, 3600, 4 * 3600];
+export const SEND_INTERVALS = [60, 300, 900, 1800, 3600, 2 * 3600, 4 * 3600, 6 * 3600, 12 * 3600, 24 * 3600];
+export const KEEPALIVE_CHOICES = [60, 120, 300, 600, 1200, 1800, 3600];
+export const MIN_DISTANCE_CHOICES = [0, 10, 25, 50, 100, 250, 500, 1000];
+
+/** What the portal proposes per kind of link */
+export const TELEMETRY_PRESETS: Record<LinkKind, Omit<TelemetrySettings, 'link'>> = {
+    normal: {
+        sample: { system: 300, disk: 900, temperature: 300, position: 300, signal: 300, own: 300 },
+        send: 300,
+        minDistance: 0,
+        keepalive: 300,
+    },
+    mobile: {
+        sample: { system: 300, disk: 3600, temperature: 900, position: 300, signal: 900, own: 900 },
+        send: 3600,
+        minDistance: 50,
+        keepalive: 300,
+    },
+    radio: {
+        sample: { system: 900, disk: 3600, temperature: 900, position: 900, signal: 900, own: 900 },
+        send: 4 * 3600,
+        minDistance: 100,
+        keepalive: 1800,
+    },
+};
+
+/**
+ * Settings as both sides take them: a value that is not one of the choices gets the one of the preset of the link.
+ * null: no settings (no object, or no known link).
+ */
+export function normalizeTelemetry(value: unknown): TelemetrySettings | null {
+    const v = value as Partial<TelemetrySettings> | null;
+    if (!v || typeof v !== 'object' || !LINK_KINDS.includes(v.link as LinkKind)) {
+        return null;
+    }
+    const link = v.link as LinkKind;
+    const preset = TELEMETRY_PRESETS[link];
+    const pick = (x: unknown, choices: number[], def: number): number =>
+        typeof x === 'number' && choices.includes(x) ? x : def;
+    const sample = {} as Record<SampleGroup, number>;
+    for (const g of SAMPLE_GROUPS) {
+        sample[g] = pick((v.sample as Record<string, unknown> | undefined)?.[g], SAMPLE_INTERVALS, preset.sample[g]);
+    }
+    return {
+        link,
+        sample,
+        send: pick(v.send, SEND_INTERVALS, preset.send),
+        minDistance: pick(v.minDistance, MIN_DISTANCE_CHOICES, preset.minDistance),
+        keepalive: pick(v.keepalive, KEEPALIVE_CHOICES, preset.keepalive),
+    };
+}
+
+/** What the agent reports about it (Inventory.telemetry) */
+export interface TelemetryInfo {
+    /** The values of the owner it measures (set in the instance of bee); empty: none */
+    own: OwnValue[];
+    /** The owner allows the position (tab Position of the instance of bee) */
+    position: boolean;
+    /** A state for the signal is set */
+    signal: boolean;
+    /** The settings it follows: those of the desired state; null: its own (none from the portal) */
+    applied: TelemetrySettings | null;
+}
+
+/** A value of the owner the agent measures (e.g. the voltage of the battery), see TelemetryInfo */
+export interface OwnValue {
+    /** In the samples as "own.<key>"; OWN_VALUE_KEY */
+    key: string;
+    name: string;
+    unit?: string;
+}
+export const OWN_VALUE_KEY = /^[a-z0-9_]{1,32}$/;
+export const MAX_OWN_VALUES = 20;
+
+/** Most sample times in one state message; more go in several */
+export const MAX_BATCH_SAMPLES = 1440;
+
+/**
+ * Values of one field at the times of SampleBatch.t: integers, the value times 10^d (d may be negative: -6 is to the
+ * megabyte). The first value as it is, every further one as the difference to the one before that is not null; null:
+ * no value at that time. With gzip a day of samples is a few hundred bytes.
+ */
+export interface SampleSeries {
+    d: number;
+    v: (number | null)[];
+}
+
+/** Samples collected on the device: one time axis, the fields with a value or null at each time */
+export interface SampleBatch {
+    /** Times on the clock of the device: the first in ms, every further one in seconds after the one before */
+    t: number[];
+    /** Per field (SAMPLE_FIELDS, "own.<key>") */
+    s: Record<string, SampleSeries>;
+    /**
+     * Samples the agent dropped because its buffer was full (the oldest go first) and no batch reported yet; a batch
+     * that does not go out (nothing in it may be sent) leaves the count to the next one
+     */
+    dropped?: number;
+}
+
+/** Bytes over the link since the previous state message */
+export interface TrafficCount {
+    /** Of the agent: MQTT with TLS, tunnels, its uploads and downloads */
+    tx: number;
+    rx: number;
+    /** Of all network interfaces of the system but loopback, if the agent can read them (Linux: /proc/net/dev) */
+    netTx?: number;
+    netRx?: number;
+}
+
+const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** The times of the samples (ms, ascending) as SampleBatch.t */
+export function packTimes(times: number[]): number[] {
+    return times.map((t, i) => (i ? Math.round((t - times[i - 1]) / 1000) : Math.round(t)));
+}
+
+/** The times in ms back from SampleBatch.t */
+export function unpackTimes(t: number[]): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < t.length; i++) {
+        out.push(i ? out[i - 1] + t[i] * 1000 : t[i]);
+    }
+    return out;
+}
+
+/** Values (null, undefined, NaN: none) to integers at d decimals, as differences */
+export function packSeries(values: (number | null | undefined)[], d: number): SampleSeries {
+    let prev: number | null = null;
+    const v = values.map(x => {
+        if (!finite(x)) {
+            return null;
+        }
+        const n = Math.round(d >= 0 ? x * 10 ** d : x / 10 ** -d);
+        const out = prev === null ? n : n - prev;
+        prev = n;
+        return out;
+    });
+    return { d, v };
+}
+
+/** The values back from SampleSeries, as many as there are times */
+export function unpackSeries(series: SampleSeries, length: number): (number | null)[] {
+    const d = Number.isInteger(series?.d) ? series.d : 0;
+    const out: (number | null)[] = [];
+    let prev: number | null = null;
+    for (let i = 0; i < length; i++) {
+        const x = series?.v?.[i];
+        if (!finite(x)) {
+            out.push(null);
+            continue;
+        }
+        const n: number = prev === null ? x : prev + x;
+        prev = n;
+        out.push(d >= 0 ? Number((n / 10 ** d).toFixed(d)) : n * 10 ** -d);
+    }
+    return out;
+}
+
+/** Samples to one SampleBatch: the times (ms) and per field the decimals and the values at these times */
+export function packBatch(
+    times: number[],
+    fields: Record<string, { d: number; values: (number | null | undefined)[] }>,
+): SampleBatch {
+    const s: Record<string, SampleSeries> = {};
+    for (const [key, f] of Object.entries(fields)) {
+        if (f.values.some(finite)) {
+            s[key] = packSeries(f.values, f.d);
+        }
+    }
+    return { t: packTimes(times), s };
+}
+
+/** A SampleBatch back to times (ms) and the values per field; a broken one gives no times */
+export function unpackBatch(batch: SampleBatch): { times: number[]; fields: Record<string, (number | null)[]> } {
+    if (!batch || !Array.isArray(batch.t) || !batch.t.every(finite) || batch.t.length > MAX_BATCH_SAMPLES) {
+        return { times: [], fields: {} };
+    }
+    const times = unpackTimes(batch.t);
+    const fields: Record<string, (number | null)[]> = {};
+    for (const [key, series] of Object.entries(batch.s ?? {})) {
+        fields[key] = unpackSeries(series, times.length);
+    }
+    return { times, fields };
 }

@@ -5,6 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import type { DesiredMessage, JobStep, ProfileAdapter } from './protocol';
+import { agentFor, type Agents } from './traffic';
 
 /**
  * Adapter packages (tgz) the fleet server hands out for single assets instead of npm. The agent loads
@@ -64,11 +65,11 @@ function hashFile(file: string): Promise<string | null> {
     });
 }
 
-function download(url: string, target: string, maxBytes: number, ca: string[]): Promise<string> {
+function download(url: string, target: string, maxBytes: number, ca: string[], agents?: Agents): Promise<string> {
     return new Promise((resolve, reject) => {
         const u = new URL(url);
         const get = u.protocol === 'https:' ? https.get : http.get;
-        const req = get(url, { ca, timeout: 60_000 }, res => {
+        const req = get(url, { ca, timeout: 60_000, agent: agentFor(agents, u) }, res => {
             if (res.statusCode !== 200) {
                 res.resume();
                 reject(new Error(`HTTP ${res.statusCode}`));
@@ -113,11 +114,12 @@ function download(url: string, target: string, maxBytes: number, ca: string[]): 
  * @param opts URLs of the own server and the trusted CAs
  * @param opts.serverUrls URLs of the own server (enrollment and broker)
  * @param opts.ca trusted CAs for the server certificate
+ * @param opts.agents agents that count the bytes (TrafficMeter)
  */
 export async function ensurePackage(
     dir: string,
     tarball: Tarball,
-    opts: { serverUrls: string[]; ca: string[] },
+    opts: { serverUrls: string[]; ca: string[]; agents?: Agents },
 ): Promise<string> {
     if (!/^[0-9a-f]{64}$/.test(tarball.sha256)) {
         throw new Error('ungültige Prüfsumme');
@@ -137,6 +139,7 @@ export async function ensurePackage(
             tmp,
             Math.min(tarball.size || MAX_PACKAGE_BYTES, MAX_PACKAGE_BYTES),
             opts.ca,
+            opts.agents,
         );
         if (sha !== tarball.sha256) {
             throw new Error('Prüfsumme stimmt nicht');
