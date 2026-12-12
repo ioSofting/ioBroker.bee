@@ -325,6 +325,12 @@ export interface Inventory {
      */
     osUpdates?: OsUpdates;
     /**
+     * The Debian packages and apt sources of the host of the agent, see DpkgInfo (ioBroker.bee from 0.13.0): what the
+     * portal needs to put the updates of the operating system on a USB stick (OfflineAsset.os). Missing: no Debian, or
+     * an older agent. Not part of the history.
+     */
+    dpkg?: DpkgInfo;
+    /**
      * The adapter repositories set in admin and the versions of the installed adapters there, see RepoInfo.
      * Missing: unknown (older agent, no repository active). Not part of the history.
      */
@@ -584,6 +590,116 @@ export interface OsUpdates {
     checkedAt: number | null;
     /** The system asks for a reboot (/var/run/reboot-required) */
     rebootRequired: boolean;
+}
+
+/**
+ * The installed Debian packages and the apt sources of a host (Inventory.dpkg). The agent reads them again when
+ * /var/lib/dpkg/status or a file of the sources changed; after the first full inventory only the changed packages go
+ * over the link (inventory diff).
+ */
+export interface DpkgInfo {
+    /** dpkg --print-architecture, e.g. "arm64" */
+    arch: string;
+    /**
+     * Installed packages (dpkg status "install ok installed", also on hold) with their version, e.g. "openssl":
+     * "3.0.15-1~deb12u1". A package of another architecture than arch (multiarch) as "name:arch", e.g. "libc6:armhf";
+     * packages of the architecture "all" without it.
+     */
+    packages: Record<string, string>;
+    /** Packages on hold (apt-mark showhold): apt leaves them as they are */
+    held: string[];
+    /** Enabled sources of type deb (sources.list, sources.list.d/*.list and *.sources), only http and https */
+    sources: AptSource[];
+}
+
+/** A source of apt, e.g. "deb http://deb.debian.org/debian-security bookworm-security main" */
+export interface AptSource {
+    /** e.g. "http://deb.debian.org/debian-security", without user and password */
+    uri: string;
+    /** e.g. "bookworm-security"; a flat source ends with "/" (e.g. "./") and has no components */
+    suite: string;
+    components: string[];
+    /** The option arch= (Architectures: in a .sources file); missing: the architectures of dpkg */
+    archs?: string[];
+}
+
+/**
+ * Packages after which the system restarts to use them (a kernel, the firmware and boot files of the Raspberry Pi)
+ */
+export const OS_KERNEL_PACKAGE =
+    /^(linux-image-|raspberrypi-kernel|raspberrypi-bootloader|raspi-firmware|linux-firmware-raspi)/;
+
+/** Order of a character in a version of Debian: "~" before everything, even the end; letters before other signs */
+function debOrder(c: string | undefined): number {
+    if (c === undefined || (c >= '0' && c <= '9')) {
+        return 0;
+    }
+    if (c === '~') {
+        return -1;
+    }
+    return /[A-Za-z]/.test(c) ? c.charCodeAt(0) : c.charCodeAt(0) + 256;
+}
+
+/** Compares the upstream part or the revision of two versions as dpkg does (verrevcmp) */
+function debPartCompare(a: string, b: string): number {
+    const digit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
+    let i = 0;
+    let j = 0;
+    while (i < a.length || j < b.length) {
+        while ((i < a.length && !digit(a[i])) || (j < b.length && !digit(b[j]))) {
+            const diff = debOrder(a[i]) - debOrder(b[j]);
+            if (diff) {
+                return diff;
+            }
+            i++;
+            j++;
+        }
+        while (a[i] === '0') {
+            i++;
+        }
+        while (b[j] === '0') {
+            j++;
+        }
+        let first = 0;
+        while (digit(a[i]) && digit(b[j])) {
+            if (!first) {
+                first = a.charCodeAt(i) - b.charCodeAt(j);
+            }
+            i++;
+            j++;
+        }
+        if (digit(a[i])) {
+            return 1;
+        }
+        if (digit(b[j])) {
+            return -1;
+        }
+        if (first) {
+            return first;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Compares two versions of Debian packages as dpkg does, e.g. "1:2.36-9+deb12u9" (epoch, upstream version, revision)
+ *
+ * @returns less than 0 if a is older than b, 0 if equal, more than 0 if newer
+ */
+export function compareDebVersions(a: string, b: string): number {
+    const split = (v: string): [number, string, string] => {
+        const colon = v.indexOf(':');
+        const epoch = colon > 0 ? Number(v.slice(0, colon)) || 0 : 0;
+        const rest = colon > 0 ? v.slice(colon + 1) : v;
+        const dash = rest.lastIndexOf('-');
+        return dash > 0 ? [epoch, rest.slice(0, dash), rest.slice(dash + 1)] : [epoch, rest, ''];
+    };
+    const [ea, ua, ra] = split(a.trim());
+    const [eb, ub, rb] = split(b.trim());
+    if (ea !== eb) {
+        return ea - eb;
+    }
+    return debPartCompare(ua, ub) || debPartCompare(ra, rb);
 }
 
 /**
@@ -1136,11 +1252,14 @@ export const TERMINAL_JOB_STATES: JobState[] = ['done', 'blocked'];
  * A step of a job. node: Node.js to the major line of the profile (from: process.version, to: the major,
  * e.g. "22"); it comes right after the backup and stays when a later step fails. controller: js-controller to the
  * version of a stick (OfflineManifest.jsController, from: the installed one), after node, and it stays as well.
+ * os: the updates of the operating system of a stick (OfflineAsset.os; to: the number of packages, e.g. "37"), right
+ * after the backup and before node; it stays as well (apt has no way back).
  * addInstance and removeInstance only for the command 'software', with the instance (e.g. "javascript.1").
  */
 export interface JobStep {
     action:
         | 'backup'
+        | 'os'
         | 'node'
         | 'controller'
         | 'install'
@@ -1745,9 +1864,9 @@ export function unpackBatch(batch: SampleBatch): { times: number[]; fields: Reco
  * Offline update from a USB stick (server from December 2026, ioBroker.bee from 0.13.0). For a profile the portal builds
  * a folder OFFLINE_DIR with everything its assets need without internet: the npm packages of the target versions with
  * all their dependencies and those of the versions installed now (for the rollback), packages of the server
- * (ProfileAdapter.tarball), the Node.js packages of NodeSource and js-controller if asked for. The agent finds the folder
- * on a stick, checks it, copies what its asset needs and offers the npm packages to npm as a registry on 127.0.0.1
- * while the job runs.
+ * (ProfileAdapter.tarball), the Node.js packages of NodeSource, js-controller and the updates of the operating system if
+ * asked for. The agent finds the folder on a stick, checks it, copies what its asset needs and offers the npm packages
+ * to npm as a registry on 127.0.0.1 while the job runs.
  *
  * In the folder:
  * - manifest.json: OfflineManifest
@@ -1758,6 +1877,8 @@ export function unpackBatch(batch: SampleBatch): { times: number[]; fields: Reco
  *   the stick; npm/<name>/-/<name without scope>-<version>.tgz: the packages (offlinePackageFile)
  * - packages/<sha256>.tgz: packages of the server (ProfileAdapter.tarball of OfflineAsset.desired)
  * - node/<file>.deb: Node.js (OfflineDeb)
+ * - os/<assetId>/Packages and os/<assetId>/Release: a flat apt source per asset with its updates of the operating
+ *   system (OfflineOs); os/pool/<sha256>.deb: the packages of all assets
  * - LIESMICH.txt: what it is and how to use it
  */
 export const OFFLINE_DIR = 'beekeeper-update';
@@ -1799,6 +1920,38 @@ export interface OfflineAsset {
     packages: string[];
     /** Installed adapters whose version is not on the stick (not on npm): going back to them needs the internet */
     missing?: string[];
+    /** Updates of the operating system (built with them, from Inventory.dpkg); missing: none for this asset */
+    os?: OfflineOs;
+}
+
+/**
+ * Updates of the operating system for one asset: the newer versions of its Debian packages from its own apt sources
+ * (Inventory.dpkg), and the packages they need besides; not nodejs (JobStep node) and not what is on hold. In the folder
+ * a flat apt source <dir>/Packages with <dir>/Release (Filename relative to "os"), the files in os/pool/. The agent
+ * installs them with apt-get full-upgrade from this source alone (JobStep os), after a simulation: apt removes
+ * nothing, and what it wants is on the stick, else nothing changes. Recommended packages that would be new stay out.
+ */
+export interface OfflineOs {
+    /** Directory of the source in the folder, e.g. "os/ast_1a2b3c" */
+    dir: string;
+    packages: OfflineOsPackage[];
+    /** A kernel or the firmware of the Raspberry Pi is among them (OS_KERNEL_PACKAGE) */
+    kernel: boolean;
+    /**
+     * Restart the operating system after the job when it needs it (a kernel came, or /run/reboot-required), as chosen
+     * when the folder was built
+     */
+    reboot: boolean;
+}
+
+export interface OfflineOsPackage {
+    /** As in DpkgInfo.packages: "name", or "name:arch" for another architecture */
+    name: string;
+    version: string;
+    /** The installed version; missing: a new package (a dependency) */
+    from?: string;
+    /** Path in the folder, e.g. "os/pool/<sha256>.deb" */
+    file: string;
 }
 
 /** Node.js from NodeSource (package nodejs) */

@@ -6,6 +6,7 @@ import semver from 'semver';
 import type { DesiredMessage, JobState, JobStep } from './protocol';
 import { CONTROLLER_STATUS, CONTROLLER_VERDICT, controllerUnit } from './controller';
 import { NODE_STATUS, NODE_VERDICT, nodeUnit, readNodeStatus, readVerdict, writeVerdict } from './node';
+import { OS_LOG, OS_STATUS, osUnit, type OsStatus } from './osUpdate';
 import { rollbackPlan } from './planner';
 import type { RunnerFile } from '../runner';
 import { readJson, writeJsonAtomic } from './util';
@@ -15,12 +16,14 @@ import { readJson, writeJsonAtomic } from './util';
  * The job is persisted, so a restart of the adapter (e.g. during its own update) continues
  * where it left off. The actual CLI work runs in the detached runner.
  * A step for Node.js (phase node) runs between backup and the adapters as a script as root, see node.ts; one for
- * js-controller (phase controller, only from a USB stick) after it in the same way, see controller.ts.
+ * js-controller (phase controller, only from a USB stick) after it in the same way, see controller.ts. The updates of
+ * the operating system (phase os, only from a USB stick) come before both, also as a script as root, which does not
+ * stop ioBroker, see osUpdate.ts.
  */
 
-export type JobPhase = 'apply' | 'node' | 'controller' | 'verify' | 'rollback' | 'finished';
+export type JobPhase = 'apply' | 'os' | 'node' | 'controller' | 'verify' | 'rollback' | 'finished';
 
-/** A script as root that stops ioBroker: its unit, its start, the instances that ran before */
+/** A script as root: its unit, its start, the instances that ran before (none for the operating system) */
 export interface ScriptRun {
     unit: string;
     startedAt: number;
@@ -49,6 +52,15 @@ export interface JobFile {
     node?: ScriptRun;
     /** Step for js-controller, the same */
     controller?: ScriptRun;
+    /** Step for the operating system, the same */
+    os?: ScriptRun;
+    /**
+     * The updates of the operating system of the stick (OfflineOs): their source in the copy (e.g. "os/ast_1") and
+     * whether the stick allows a restart after the job
+     */
+    osUpdate?: { dir: string; reboot: boolean };
+    /** The step os asks for a restart of the system after the job, and the stick allows it */
+    osReboot?: boolean;
     /** The packages come from the copy of a USB stick (OfflineManifest.id, the directory of the copy) */
     offline?: { id: string; dir: string };
     /** What the job leaves as it is and why (e.g. js-controller on a system with several hosts), for the result */
@@ -78,6 +90,14 @@ export interface JobDeps {
     launchNode: (target: string, unit: string, waitSeconds: number, debs?: string) => Promise<void>;
     /** Starts the script for js-controller from the copy of a stick (launchControllerUpdate); throws if not */
     launchController?: (target: string, unit: string, waitSeconds: number, offline: string) => Promise<void>;
+    /**
+     * Starts the script for the operating system from the copy of a stick (launchOsUpdate); throws if not
+     *
+     * @param unit name of the unit
+     * @param offline the copy of the update folder
+     * @param source the source of this asset in it (OfflineOs.dir)
+     */
+    launchOs?: (unit: string, offline: string, source: string) => Promise<void>;
     /** The version of js-controller installed now (in node_modules) */
     controllerVersion?: () => string | null;
     /** Whether the unit of the script still runs */
@@ -245,13 +265,17 @@ export class JobManager {
      * @param opts.offline.id OfflineManifest.id
      * @param opts.offline.dir the directory of the copy
      * @param opts.note for the result, e.g. why js-controller stays
+     * @param opts.os the updates of the operating system of the stick: their source in the copy, whether a restart
+     *     after the job is allowed
+     * @param opts.os.dir OfflineOs.dir
+     * @param opts.os.reboot OfflineOs.reboot
      */
     async start(
         desired: DesiredMessage,
         steps: JobStep[],
         withBackup: boolean,
         files: Record<string, string> = {},
-        opts: { offline?: { id: string; dir: string }; note?: string } = {},
+        opts: { offline?: { id: string; dir: string }; note?: string; os?: { dir: string; reboot: boolean } } = {},
     ): Promise<void> {
         const profile = desired.profile!;
         const all: JobStep[] = withBackup ? [{ action: 'backup', status: 'pending' }, ...steps] : steps;
@@ -270,6 +294,7 @@ export class JobManager {
             ...(Object.keys(files).length ? { files } : {}),
             ...(opts.offline ? { offline: opts.offline } : {}),
             ...(opts.note ? { note: opts.note } : {}),
+            ...(opts.os ? { osUpdate: opts.os } : {}),
         };
         await this.save();
         await this.spawnRunner('apply', all, files);
@@ -285,6 +310,8 @@ export class JobManager {
         try {
             if (this.job.phase === 'apply' || this.job.phase === 'rollback') {
                 await this.pollRunner();
+            } else if (this.job.phase === 'os') {
+                await this.pollOs();
             } else if (this.job.phase === 'node' || this.job.phase === 'controller') {
                 await this.pollScript(this.kinds[this.job.phase]);
             } else if (this.job.phase === 'verify') {
@@ -307,6 +334,7 @@ export class JobManager {
             runner.phase === 'done' ||
             runner.phase === 'failed' ||
             runner.phase === 'halted' ||
+            runner.phase === 'os' ||
             runner.phase === 'node' ||
             runner.phase === 'controller';
         if (!finished && runner.phase === 'running' && !pidAlive(runner.pid)) {
@@ -328,7 +356,9 @@ export class JobManager {
 
         if (job.phase === 'apply') {
             job.steps = runner.steps;
-            if (runner.phase === 'node' || runner.phase === 'controller') {
+            if (runner.phase === 'os') {
+                await this.startOs();
+            } else if (runner.phase === 'node' || runner.phase === 'controller') {
                 await this.startScript(this.kinds[runner.phase]);
             } else if (runner.phase === 'done') {
                 job.phase = 'verify';
@@ -454,16 +484,103 @@ export class JobManager {
         step.status = 'ok';
         step.detail = `${step.from} → ${now}`;
         this.deps.log.info(`${kind.name('updated:')} ${step.detail}`);
+        await this.continueAfterScript(kind.name(now));
+    }
+
+    /**
+     * A script as root is done: the runner again for the steps left, or the verification
+     *
+     * @param done what is new, for the state, e.g. "Node.js 22.12.0"
+     */
+    private async continueAfterScript(done: string): Promise<void> {
+        const job = this.job!;
         if (job.steps.some(s => s.status === 'pending')) {
             job.phase = 'apply';
             await this.save();
             await this.spawnRunner('apply', job.steps, job.files);
-            await this.setState('rollout', `${kind.name(now)}, weiter mit den Adaptern`);
+            await this.setState('rollout', `${done}, weiter mit den Adaptern`);
         } else {
             job.phase = 'verify';
             job.verifyStartedAt = Date.now();
             await this.setState('verify', 'Instanzen und Log werden geprüft');
         }
+    }
+
+    /** The runner stopped at the step for the operating system: the script from the copy of the stick */
+    private async startOs(): Promise<void> {
+        const job = this.job!;
+        const step = job.steps.find(s => s.action === 'os' && s.status === 'pending')!;
+        step.status = 'running';
+        step.ts = Date.now();
+        job.phase = 'os';
+        job.os = { unit: osUnit(), startedAt: Date.now(), instances: [] };
+        // the status of an earlier job must not count for this one
+        await rm(join(this.deps.dataDir, OS_STATUS), { force: true });
+        const n = step.to === '1' ? '1 Paket wird' : `${step.to} Pakete werden`;
+        await this.setState('rollout', `Betriebssystem: ${n} eingespielt`);
+        try {
+            if (!this.deps.launchOs || !job.offline || !job.osUpdate) {
+                throw new Error('nur mit der Kopie eines USB-Sticks möglich');
+            }
+            this.deps.log.info(`Operating system: ${step.to} packages from the USB stick (${job.osUpdate.dir})`);
+            await this.deps.launchOs(job.os.unit, job.offline.dir, job.osUpdate.dir);
+        } catch (e) {
+            await this.osFailed(`Betriebssystem nicht gestartet: ${e.message}`);
+        }
+    }
+
+    /** The script for the operating system runs, or ran while this process was gone; it does not stop ioBroker */
+    private async pollOs(): Promise<void> {
+        const job = this.job!;
+        const run = job.os!;
+        const status = await readJson<OsStatus>(join(this.deps.dataDir, OS_STATUS));
+        if (status?.state === 'ok') {
+            await this.osDone(status);
+            return;
+        }
+        if (status?.state === 'failed') {
+            await this.osFailed(`Betriebssystem: ${status.detail}`);
+            return;
+        }
+        if (Date.now() - run.startedAt > 60_000 && !(await this.deps.unitActive(run.unit))) {
+            await this.osFailed(`Betriebssystem: Skript wurde unterbrochen; siehe ${OS_LOG}`);
+            return;
+        }
+        if (status?.detail) {
+            await this.setState('rollout', `Betriebssystem: ${status.detail}`);
+        }
+    }
+
+    /** The packages are installed: on with the rest; a restart, if needed, comes after the job */
+    private async osDone(status: OsStatus): Promise<void> {
+        const job = this.job!;
+        const step = job.steps.find(s => s.action === 'os')!;
+        step.status = 'ok';
+        step.detail = status.detail || `${step.to} ${step.to === '1' ? 'Paket' : 'Pakete'} aktualisiert`;
+        job.osReboot = !!status.reboot && !!job.osUpdate?.reboot;
+        if (status.reboot) {
+            const reboot = job.osReboot
+                ? 'Betriebssystem: Neustart nach dem Auftrag'
+                : 'Betriebssystem: Neustart nötig, vom Stick nicht freigegeben';
+            job.note = job.note ? `${job.note}; ${reboot}` : reboot;
+        }
+        this.deps.log.info(`Operating system updated: ${step.detail}${status.reboot ? ' (needs a restart)' : ''}`);
+        await this.continueAfterScript('Betriebssystem aktualisiert');
+    }
+
+    /**
+     * The script for the operating system failed: the rest of the job stays as it is (it came first; apt may have
+     * installed a part of the packages, it has no way back)
+     */
+    private async osFailed(reason: string): Promise<void> {
+        const job = this.job!;
+        const step = job.steps.find(s => s.action === 'os')!;
+        step.status = 'error';
+        step.detail = reason;
+        job.steps.filter(s => s.status === 'pending').forEach(s => (s.status = 'skipped'));
+        job.failure = reason;
+        this.deps.log.warn(reason);
+        await this.finish('blocked', reason);
     }
 
     /**

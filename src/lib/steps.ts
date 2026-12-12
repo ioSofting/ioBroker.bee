@@ -28,9 +28,10 @@ export function cliArgs(step: JobStep, file?: string): string[][] {
     switch (step.action) {
         case 'backup':
             return [['backup']];
+        case 'os':
         case 'node':
         case 'controller':
-            // not with the CLI: scripts as root, see node.ts and controller.ts
+            // not with the CLI: scripts as root, see osUpdate.ts, node.ts and controller.ts
             return [];
         case 'install':
             // installs the package and creates one instance

@@ -15,6 +15,7 @@ import {
     type OfflineAsset,
     type OfflineDeb,
     type OfflineManifest,
+    type OfflineOs,
     type OfflineStatus,
 } from './protocol';
 import { readJson, writeJsonAtomic } from './util';
@@ -23,7 +24,8 @@ import { readJson, writeJsonAtomic } from './util';
  * Offline update from a USB stick (OfflineManifest in protocol.ts). The portal builds a signed folder with everything
  * the assets of a profile need without internet; the agent finds it on a stick (stick.ts), checks it, decides what to
  * do with it, copies what its asset needs into its data directory and runs the job from the copy: npm gets the packages
- * from a registry on 127.0.0.1 (offlineRegistry.ts), Node.js and js-controller come from the copy as well.
+ * from a registry on 127.0.0.1 (offlineRegistry.ts), Node.js, js-controller and the updates of the operating system
+ * (osUpdate.ts) come from the copy as well.
  *
  * What the agent does with a folder:
  * - the desired state of the server has the profile of the stick (same hash): the stick is the source of the packages
@@ -139,12 +141,41 @@ function isManifest(m: unknown): m is OfflineManifest {
     );
 }
 
-function isEntry(e: OfflineAsset): boolean {
+/** The updates of the operating system of an entry (OfflineAsset.os), if it has them: their files stay in os/ */
+function isOs(os: OfflineOs): boolean {
+    return (
+        !!os &&
+        typeof os === 'object' &&
+        typeof os.dir === 'string' &&
+        /^os\/[\w-]+$/.test(os.dir) &&
+        Array.isArray(os.packages) &&
+        os.packages.every(
+            p =>
+                !!p &&
+                typeof p === 'object' &&
+                typeof p.name === 'string' &&
+                typeof p.version === 'string' &&
+                (p.from === undefined || typeof p.from === 'string') &&
+                safePath(p.file) &&
+                p.file.startsWith('os/pool/'),
+        ) &&
+        typeof os.kernel === 'boolean' &&
+        typeof os.reboot === 'boolean'
+    );
+}
+
+/**
+ * Whether the entry of an asset in the manifest is complete and well-formed
+ *
+ * @param e the entry
+ */
+export function isEntry(e: OfflineAsset): boolean {
     return (
         !!e.desired?.profile &&
         typeof e.desired.ts === 'number' &&
         Array.isArray(e.packages) &&
-        e.packages.every(p => typeof p === 'string')
+        e.packages.every(p => typeof p === 'string') &&
+        (e.os === undefined || isOs(e.os))
     );
 }
 
@@ -299,7 +330,7 @@ export function nodeDebFor(debs: OfflineDeb[], major: string): OfflineDeb | unde
 
 /**
  * The files of the folder this asset needs: the npm packages with their documents, the packages of the server of its
- * profile, Node.js for its architecture
+ * profile, Node.js for its architecture, the updates of its operating system (its source and the packages)
  *
  * @param manifest the manifest
  * @param entry the entry of this asset
@@ -327,6 +358,13 @@ export function neededFiles(manifest: OfflineManifest, entry: OfflineAsset, arch
     }
     for (const d of debsFor(manifest, arch)) {
         files.add(d.file);
+    }
+    if (entry.os) {
+        files.add(`${entry.os.dir}/Packages`);
+        files.add(`${entry.os.dir}/Release`);
+        for (const p of entry.os.packages) {
+            files.add(p.file);
+        }
     }
     return [...files].sort();
 }
@@ -498,7 +536,7 @@ export interface OfflineDeps {
      * Whether a job would run for the desired state of a stick, with what is on the stick
      *
      * @param desired desired state of the stick
-     * @param copy what the stick offers besides the adapters (Node.js, js-controller)
+     * @param copy what the stick offers besides the adapters (Node.js, js-controller, the operating system)
      */
     check: (
         desired: DesiredMessage,

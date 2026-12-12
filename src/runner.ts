@@ -33,10 +33,10 @@ export interface RunnerFile {
      */
     offline?: { dir: string; cache: string };
     /**
-     * node, controller: stopped at the step for Node.js or js-controller, the adapter does that one and starts the
-     * runner again
+     * os, node, controller: stopped at the step for the operating system, Node.js or js-controller, the adapter does
+     * that one and starts the runner again
      */
-    phase: 'start' | 'running' | 'done' | 'failed' | 'halted' | 'node' | 'controller';
+    phase: 'start' | 'running' | 'done' | 'failed' | 'halted' | 'os' | 'node' | 'controller';
     pid?: number;
     error?: string;
     startedAt?: number;
@@ -196,8 +196,9 @@ async function runSteps(
             file.steps.filter(s => s.status === 'pending').forEach(s => (s.status = 'skipped'));
             break;
         }
-        if (step.action === 'node' || step.action === 'controller') {
-            // it stops ioBroker: the adapter runs it as root and starts the runner again for the rest
+        if (step.action === 'os' || step.action === 'node' || step.action === 'controller') {
+            // a script as root (Node.js and js-controller stop ioBroker): the adapter runs it and starts the runner
+            // again for the rest
             file.phase = step.action;
             break;
         }

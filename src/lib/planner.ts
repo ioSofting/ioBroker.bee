@@ -40,10 +40,13 @@ export interface PlanOptions {
     nodeAvailable?: (major: string) => boolean;
     /** js-controller to the version of the stick, after Node.js and before the adapters (see controllerPlan) */
     controller?: { from: string; to: string };
+    /** The updates of the operating system of the stick, before everything else (see osPlan): the number of packages */
+    os?: { count: number };
 }
 
 /**
- * Steps to reach the profile. Node.js comes first, then js-controller (only from a stick), the agent (bee) always last.
+ * Steps to reach the profile. The operating system comes first (only from a stick), then Node.js, then js-controller
+ * (only from a stick), the agent (bee) always last.
  *
  * @param desired desired state of the server
  * @param installed installed versions
@@ -93,8 +96,12 @@ export function computePlan(
     // removals first (frees space), then installs/updates alphabetically, the agent last
     const rank = (s: JobStep): number => (s.adapter === selfName ? 2 : s.action === 'remove' ? 0 : 1);
     steps.sort((a, b) => rank(a) - rank(b) || a.adapter!.localeCompare(b.adapter!));
-    // Node.js before everything else: the new versions may need it; js-controller after it, as it may need it as well
+    // the operating system first: its libraries are there for what follows; then Node.js, as the new versions may need
+    // it; js-controller after it, as it may need it as well
     const first: JobStep[] = [];
+    if (opts.os?.count) {
+        first.push({ action: 'os', from: null, to: String(opts.os.count), status: 'pending' });
+    }
     const step = node ? nodeStep(desired.profile.node, node) : null;
     if (step && (!opts.nodeAvailable || opts.nodeAvailable(step.to!))) {
         first.push(step);
@@ -106,10 +113,14 @@ export function computePlan(
     return [...first, ...steps];
 }
 
-/** Steps that restore the previous state after a failed rollout (reverse order); Node.js and js-controller stay */
+/**
+ * Steps that restore the previous state after a failed rollout (reverse order); the operating system, Node.js and
+ * js-controller stay
+ */
 export function rollbackPlan(steps: JobStep[]): JobStep[] {
+    const kept: JobStep['action'][] = ['backup', 'os', 'node', 'controller'];
     return steps
-        .filter(s => s.action !== 'backup' && s.action !== 'node' && s.action !== 'controller' && s.status === 'ok')
+        .filter(s => !kept.includes(s.action) && s.status === 'ok')
         .reverse()
         .map(s => {
             if (s.action === 'install') {

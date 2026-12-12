@@ -90,6 +90,7 @@ import { executeStep, type CallResult, type StepHost } from './lib/steps';
 import { JobManager, type JobFile } from './lib/jobs';
 import { findLogFile, listLogFiles, logDirs, readConfig, uploadLog } from './lib/logs';
 import {
+    asRoot,
     engineConflicts,
     launchNodeUpdate,
     nodeBlockers,
@@ -101,6 +102,8 @@ import {
     unitActive,
 } from './lib/node';
 import { controllerBlockers, controllerPlan, controllerStep, launchControllerUpdate } from './lib/controller';
+import { readDpkgInfo } from './lib/dpkg';
+import { launchOsUpdate, OS_REBOOT, osBlockers, osPlan, rebootText, type OsReboot } from './lib/osUpdate';
 import { nodeDebFor, OfflineManager, type OfflineCheck, type OfflineCopy } from './lib/offline';
 import { StickScanner } from './lib/stick';
 import { ensurePackage, packageFile, packagesOf, trustedPackageUrl, type Tarball } from './lib/packages';
@@ -431,11 +434,18 @@ class BeeAdapter extends utils.Adapter {
                     offline,
                 });
             },
+            launchOs: async (unit, offline, source) => {
+                this.log.warn(
+                    `The operating system is updated from the USB stick (apt-get full-upgrade from ${source}, fleet management)`,
+                );
+                await launchOsUpdate({ dir: this.dataDir, unit, offline, source });
+            },
             controllerVersion: () => packageVersion(join(utils.controllerDir, '..'), 'js-controller'),
             unitActive: unit => unitActive(unit),
         });
         await this.jobs.load();
         await this.jobs.setHalt(!!this.control?.halt);
+        await this.afterOsReboot();
         await this.startOffline();
         this.canRestore = restorable(await restoreFacts());
         // count error log lines of all instances (verification and heartbeat)
@@ -2539,6 +2549,11 @@ class BeeAdapter extends utils.Adapter {
             return;
         }
         const inv = await this.inventory();
+        // the packages of Debian: only in the inventory that goes out (read again only after a change)
+        const dpkg = await readDpkgInfo().catch(() => null);
+        if (dpkg) {
+            inv.dpkg = dpkg;
+        }
         const flat = flatten(inv);
         if (full || !this.lastFlat) {
             this.seq++;
@@ -2918,6 +2933,9 @@ class BeeAdapter extends utils.Adapter {
         }
         await this.savePersisted();
         this.log.info(`Job ${job.profileName}: ${result} (${job.detail})`);
+        if (result !== 'waiting' && job.osReboot) {
+            await this.rebootAfterOs(job);
+        }
         if (job.offline) {
             // the notification comes with the status of the stick (done or failed)
             await this.offline?.jobFinished(job.offline.id, result, job.detail);
@@ -3164,9 +3182,11 @@ class BeeAdapter extends utils.Adapter {
             false,
             copy?.id,
         );
+        const os = plan.some(s => s.action === 'os') ? copy?.entry.os : undefined;
         await this.jobs!.start(d, plan, this.config.backupBeforeUpdate !== false, files, {
             offline: copy ? { id: copy.id, dir: copy.dir } : undefined,
             note,
+            os: os ? { dir: os.dir, reboot: os.reboot } : undefined,
         });
         if (copy) {
             await this.offline!.jobStarted(copy);
@@ -3216,8 +3236,9 @@ class BeeAdapter extends utils.Adapter {
     }
 
     /**
-     * What a job from the copy of a stick does besides the adapters: Node.js if the stick has its package, js-controller
-     * to the version of the stick on a system with one host; and what it leaves as it is, for the result
+     * What a job from the copy of a stick does besides the adapters: the updates of the operating system, Node.js if the
+     * stick has its package, js-controller to the version of the stick on a system with one host; and what it leaves as
+     * it is, for the result
      *
      * @param d the desired state
      * @param copy the copy (or what the stick offers before the copy)
@@ -3256,7 +3277,86 @@ class BeeAdapter extends utils.Adapter {
                 notes.push(plan.note);
             }
         }
+        if (copy.entry.os?.packages.length) {
+            const dpkg = await readDpkgInfo().catch(() => null);
+            const facts = await nodeFacts(false);
+            const plan = osPlan({
+                packages: copy.entry.os.packages,
+                installed: dpkg?.packages ?? null,
+                blockers: osBlockers({
+                    platform: process.platform,
+                    dpkg: !!dpkg,
+                    systemd: existsSync('/run/systemd/system'),
+                    sudo: facts.sudo,
+                }),
+            });
+            if (plan.os) {
+                opts.os = plan.os;
+            }
+            if (plan.note) {
+                notes.push(plan.note);
+            }
+        }
         return { opts, notes };
+    }
+
+    /**
+     * The step os asks for a restart and the stick allows it: the system restarts in a minute, after the result went
+     * out; os-reboot.json tells the agent after the restart what it did
+     *
+     * @param job the finished job
+     */
+    private async rebootAfterOs(job: JobFile): Promise<void> {
+        const file = join(this.dataDir, OS_REBOOT);
+        const marker: OsReboot = { ts: Date.now(), kernel: os.release(), id: job.offline?.id ?? '' };
+        await writeJsonAtomic(file, marker);
+        const r = await runCommand(
+            ...asRoot([
+                'systemd-run',
+                '--on-active=60',
+                `--unit=bee-reboot-${Date.now()}`,
+                '--collect',
+                '--quiet',
+                '/bin/systemctl',
+                'reboot',
+            ]),
+        );
+        if (!r.ok) {
+            await rm(file, { force: true });
+            this.log.warn(`Restart after the update of the operating system not possible: ${r.err || r.out}`);
+            await this.notify(
+                'offline',
+                `Das Betriebssystem braucht nach dem Update einen Neustart, der Agent kann ihn nicht auslösen: ${r.err || r.out || 'systemd-run fehlgeschlagen'}`,
+            );
+            return;
+        }
+        this.log.warn('The operating system restarts in one minute for its update (fleet management)');
+        await this.notify(
+            'offline',
+            'Das System startet in einer Minute neu, um das Update des Betriebssystems abzuschließen.',
+        );
+    }
+
+    /** After the restart for the update of the operating system: the log and a notification say so */
+    private async afterOsReboot(): Promise<void> {
+        const file = join(this.dataDir, OS_REBOOT);
+        const marker = await readJson<OsReboot>(file);
+        if (!marker) {
+            return;
+        }
+        const bootedAt = Date.now() - os.uptime() * 1000;
+        if (bootedAt < marker.ts) {
+            // not restarted yet (the instance restarted within the minute); after 10 minutes it will not come any more
+            if (Date.now() - marker.ts > 600_000) {
+                await rm(file, { force: true });
+                this.log.warn('The restart after the update of the operating system did not happen');
+            }
+            return;
+        }
+        await rm(file, { force: true });
+        const text = rebootText(marker.kernel, os.release());
+        this.log.info(`${text}${marker.id ? ` (USB stick ${marker.id})` : ''}`);
+        await this.notify('offline', `${text}.`);
     }
 
     /** The other hosts of the system (host objects): js-controller from a stick only with one host */
