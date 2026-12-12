@@ -96,5 +96,10 @@
     "Unit": "单位",
     "Decimals": "小数位数",
     "Key (optional)": "键（可选）",
-    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "只要设备群管理没有为此设备的连接类型（普通、移动网络、无线电）设置其他值，心跳和 keepalive 即适用；否则代理按该处设置的频率进行测量和发送。"
+    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "只要设备群管理没有为此设备的连接类型（普通、移动网络、无线电）设置其他值，心跳和 keepalive 即适用；否则代理按该处设置的频率进行测量和发送。",
+    "Offline update": "离线更新",
+    "Without internet, the fleet management can deliver an update folder for this asset on a USB stick. Plug the stick in: the agent checks the signature, copies the packages and installs them; the stick can be removed when the state says ready. The maintenance window does not apply to it, the conditions do.": "没有互联网时，设备群管理可以通过 U 盘提供此设备的更新文件夹。插入 U 盘：代理会检查签名、复制软件包并安装；当状态显示 ready 时即可拔出 U 盘。维护窗口不适用，但条件仍然适用。",
+    "Profile": "配置文件",
+    "Update folder": "更新文件夹",
+    "Detail": "详情"
 }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { JobStep } from '../src/lib/protocol';
-import { npmArgs, runStep, type RunnerFile } from '../src/runner';
+import { npmArgs, runStep, stickFailure, type RunnerFile } from '../src/runner';
 
 /** The CLI of js-controller as far as the runner needs it: admin is in the repository, everything else only on npm */
 const FAKE_CLI = `
@@ -31,7 +31,7 @@ if (instanceOnly) {
     install(adapter, version);
 } else if (cmd === 'url') {
     install(name, spec.split('@')[1]);
-    console.log('install ' + spec);
+    console.log('install ' + spec + ' from ' + (process.env.npm_config_registry || 'npm'));
 } else {
     process.exit(1);
 }
@@ -105,5 +105,37 @@ describe('runner', () => {
         const res = await runStep({ ...file, files: { bee: '/data/bee.tgz' } }, step('upgrade', 'bee', '0.3.0'));
         assert.equal(res.code, 0, res.output);
         assert.deepEqual(calls(), ['url /data/bee.tgz bee']);
+    });
+
+    it('takes the packages of a USB stick only with url, never with upgrade (no repository offline)', async () => {
+        writeFileSync(file.logFile, '');
+        const offline = { ...file, offline: { dir: join(dir, 'copy'), cache: join(dir, 'cache') } };
+        const env = { npm_config_registry: 'http://127.0.0.1:4873/' };
+        const up = await runStep(offline, step('upgrade', 'admin', '7.7.2'), env);
+        assert.equal(up.code, 0, up.output);
+        assert.match(up.output, /install iobroker.admin@7.7.2 from http:\/\/127.0.0.1:4873\//);
+        const added = await runStep(offline, step('install', 'eigen', '1.0.0'), env);
+        assert.equal(added.code, 0, added.output);
+        // a package of the server as it is
+        const own = await runStep({ ...offline, files: { bee: '/data/bee.tgz' } }, step('upgrade', 'bee', '0.3.0'), env);
+        assert.equal(own.code, 0, own.output);
+        assert.deepEqual(calls(), [
+            'url iobroker.admin@7.7.2 admin',
+            'url iobroker.eigen@1.0.0 eigen',
+            'add eigen',
+            'url /data/bee.tgz bee',
+        ]);
+    });
+
+    it('says which packages are missing on the stick', () => {
+        assert.equal(
+            stickFailure('npm error notarget No matching version found for iobroker.admin@7.9.9.', { missing: new Set() }),
+            'Paket iobroker.admin@7.9.9 fehlt auf dem Stick',
+        );
+        assert.equal(
+            stickFailure('', { missing: new Set(['semver', '@iobroker/adapter-core/-/adapter-core-3.2.3.tgz']) }),
+            'Pakete @iobroker/adapter-core@3.2.3, semver fehlen auf dem Stick',
+        );
+        assert.equal(stickFailure('npm error code E404', { missing: new Set() }), null);
     });
 });

@@ -4,7 +4,8 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
 import type { DesiredMessage, JobState, JobStep } from './protocol';
-import { nodeUnit, readNodeStatus, readVerdict, writeVerdict } from './node';
+import { CONTROLLER_STATUS, CONTROLLER_VERDICT, controllerUnit } from './controller';
+import { NODE_STATUS, NODE_VERDICT, nodeUnit, readNodeStatus, readVerdict, writeVerdict } from './node';
 import { rollbackPlan } from './planner';
 import type { RunnerFile } from '../runner';
 import { readJson, writeJsonAtomic } from './util';
@@ -13,10 +14,18 @@ import { readJson, writeJsonAtomic } from './util';
  * Job lifecycle on the installation: backup -> rollout -> verify -> done, or rollback -> blocked.
  * The job is persisted, so a restart of the adapter (e.g. during its own update) continues
  * where it left off. The actual CLI work runs in the detached runner.
- * A step for Node.js (phase node) runs between backup and the adapters as a script as root, see node.ts.
+ * A step for Node.js (phase node) runs between backup and the adapters as a script as root, see node.ts; one for
+ * js-controller (phase controller, only from a USB stick) after it in the same way, see controller.ts.
  */
 
-export type JobPhase = 'apply' | 'node' | 'verify' | 'rollback' | 'finished';
+export type JobPhase = 'apply' | 'node' | 'controller' | 'verify' | 'rollback' | 'finished';
+
+/** A script as root that stops ioBroker: its unit, its start, the instances that ran before */
+export interface ScriptRun {
+    unit: string;
+    startedAt: number;
+    instances: string[];
+}
 
 export interface JobFile {
     key: string;
@@ -37,7 +46,13 @@ export interface JobFile {
     /** Packages of the server per adapter, for the runner after the step for Node.js */
     files?: Record<string, string>;
     /** Step for Node.js: unit of the script, its start, instances that ran before */
-    node?: { unit: string; startedAt: number; instances: string[] };
+    node?: ScriptRun;
+    /** Step for js-controller, the same */
+    controller?: ScriptRun;
+    /** The packages come from the copy of a USB stick (OfflineManifest.id, the directory of the copy) */
+    offline?: { id: string; dir: string };
+    /** What the job leaves as it is and why (e.g. js-controller on a system with several hosts), for the result */
+    note?: string;
 }
 
 export interface JobDeps {
@@ -56,8 +71,15 @@ export interface JobDeps {
     onFinished: (job: JobFile, result: 'done' | 'blocked' | 'waiting') => Promise<void>;
     /** Instances that run now (enabled daemons of this host) */
     running: () => Promise<string[]>;
-    /** Starts the script for Node.js (launchNodeUpdate); throws if it did not start */
-    launchNode: (target: string, unit: string, waitSeconds: number) => Promise<void>;
+    /**
+     * Starts the script for Node.js (launchNodeUpdate); throws if it did not start. With debs (the packages of Node.js
+     * of a USB stick) it installs from there.
+     */
+    launchNode: (target: string, unit: string, waitSeconds: number, debs?: string) => Promise<void>;
+    /** Starts the script for js-controller from the copy of a stick (launchControllerUpdate); throws if not */
+    launchController?: (target: string, unit: string, waitSeconds: number, offline: string) => Promise<void>;
+    /** The version of js-controller installed now (in node_modules) */
+    controllerVersion?: () => string | null;
     /** Whether the unit of the script still runs */
     unitActive: (unit: string) => Promise<boolean>;
 }
@@ -74,17 +96,70 @@ function pidAlive(pid: number | undefined): boolean {
     }
 }
 
+/** What differs between the scripts for Node.js and js-controller */
+interface ScriptKind {
+    action: 'node' | 'controller';
+    status: string;
+    verdict: string;
+    log: string;
+    /** "Node.js 22", "js-controller 7.0.7" */
+    name: (version: string) => string;
+    /** What runs now: process.version, the installed js-controller */
+    now: () => string;
+    /** Whether that is the version of the step */
+    reached: (step: JobStep) => boolean;
+    unit: () => string;
+    launch: (step: JobStep, unit: string, waitSeconds: number) => Promise<void>;
+}
+
 export class JobManager {
     job: JobFile | null = null;
     private readonly jobFile: string;
     private readonly runnerFile: string;
     readonly haltFile: string;
     private busy = false;
+    private readonly kinds: Record<'node' | 'controller', ScriptKind>;
 
     constructor(private readonly deps: JobDeps) {
         this.jobFile = join(deps.dataDir, 'job.json');
         this.runnerFile = join(deps.dataDir, 'runner.json');
         this.haltFile = join(deps.dataDir, 'halt');
+        const controllerNow = (): string => deps.controllerVersion?.() ?? 'unbekannt';
+        this.kinds = {
+            node: {
+                action: 'node',
+                status: NODE_STATUS,
+                verdict: NODE_VERDICT,
+                log: 'node-update.log',
+                name: v => `Node.js ${v}`,
+                now: () => process.version,
+                reached: step => String(semver.major(process.version)) === step.to,
+                unit: () => nodeUnit(),
+                launch: (step, unit, wait) =>
+                    deps.launchNode(
+                        step.to!,
+                        unit,
+                        wait,
+                        this.job?.offline ? join(this.job.offline.dir, 'node') : undefined,
+                    ),
+            },
+            controller: {
+                action: 'controller',
+                status: CONTROLLER_STATUS,
+                verdict: CONTROLLER_VERDICT,
+                log: 'controller-update.log',
+                name: v => `js-controller ${v}`,
+                now: controllerNow,
+                reached: step => controllerNow() === step.to,
+                unit: () => controllerUnit(),
+                launch: (step, unit, wait) => {
+                    if (!deps.launchController || !this.job?.offline) {
+                        return Promise.reject(new Error('nur mit der Kopie eines USB-Sticks möglich'));
+                    }
+                    return deps.launchController(step.to!, unit, wait, this.job.offline.dir);
+                },
+            },
+        };
     }
 
     async load(): Promise<void> {
@@ -130,10 +205,15 @@ export class JobManager {
         steps: JobStep[],
         files?: Record<string, string>,
     ): Promise<void> {
+        const offline = this.job?.offline;
         const file: RunnerFile = {
             mode,
             steps,
             ...(files && Object.keys(files).length ? { files } : {}),
+            // the rollback takes the old versions from the stick as well
+            ...(offline
+                ? { offline: { dir: offline.dir, cache: join(this.deps.dataDir, 'offline', 'npm-cache') } }
+                : {}),
             iobroker: this.deps.iobrokerJs,
             cwd: this.deps.cwd,
             haltFile: this.haltFile,
@@ -148,7 +228,9 @@ export class JobManager {
             windowsHide: true,
         });
         child.unref();
-        this.deps.log.info(`Runner started (${mode}, ${steps.length} steps, pid ${child.pid})`);
+        this.deps.log.info(
+            `Runner started (${mode}, ${steps.length} steps${offline ? `, packages of the USB stick ${offline.id}` : ''}, pid ${child.pid})`,
+        );
     }
 
     /**
@@ -158,12 +240,18 @@ export class JobManager {
      * @param steps plan
      * @param withBackup backup first
      * @param files local packages per adapter instead of npm (the rollback takes npm)
+     * @param opts a job from the copy of a USB stick, and what it leaves as it is
+     * @param opts.offline the copy of a stick
+     * @param opts.offline.id OfflineManifest.id
+     * @param opts.offline.dir the directory of the copy
+     * @param opts.note for the result, e.g. why js-controller stays
      */
     async start(
         desired: DesiredMessage,
         steps: JobStep[],
         withBackup: boolean,
         files: Record<string, string> = {},
+        opts: { offline?: { id: string; dir: string }; note?: string } = {},
     ): Promise<void> {
         const profile = desired.profile!;
         const all: JobStep[] = withBackup ? [{ action: 'backup', status: 'pending' }, ...steps] : steps;
@@ -180,6 +268,8 @@ export class JobManager {
             phase: 'apply',
             createdAt: Date.now(),
             ...(Object.keys(files).length ? { files } : {}),
+            ...(opts.offline ? { offline: opts.offline } : {}),
+            ...(opts.note ? { note: opts.note } : {}),
         };
         await this.save();
         await this.spawnRunner('apply', all, files);
@@ -195,8 +285,8 @@ export class JobManager {
         try {
             if (this.job.phase === 'apply' || this.job.phase === 'rollback') {
                 await this.pollRunner();
-            } else if (this.job.phase === 'node') {
-                await this.pollNode();
+            } else if (this.job.phase === 'node' || this.job.phase === 'controller') {
+                await this.pollScript(this.kinds[this.job.phase]);
             } else if (this.job.phase === 'verify') {
                 await this.verify();
             }
@@ -217,7 +307,8 @@ export class JobManager {
             runner.phase === 'done' ||
             runner.phase === 'failed' ||
             runner.phase === 'halted' ||
-            runner.phase === 'node';
+            runner.phase === 'node' ||
+            runner.phase === 'controller';
         if (!finished && runner.phase === 'running' && !pidAlive(runner.pid)) {
             // runner died (power loss, reboot)
             runner.phase = 'failed';
@@ -237,8 +328,8 @@ export class JobManager {
 
         if (job.phase === 'apply') {
             job.steps = runner.steps;
-            if (runner.phase === 'node') {
-                await this.startNode();
+            if (runner.phase === 'node' || runner.phase === 'controller') {
+                await this.startScript(this.kinds[runner.phase]);
             } else if (runner.phase === 'done') {
                 job.phase = 'verify';
                 job.verifyStartedAt = Date.now();
@@ -269,47 +360,51 @@ export class JobManager {
         return Math.max(this.deps.startTimeoutSeconds, 600);
     }
 
-    private async startNode(): Promise<void> {
+    private async startScript(kind: ScriptKind): Promise<void> {
         const job = this.job!;
-        const step = job.steps.find(s => s.action === 'node' && s.status === 'pending')!;
+        const step = job.steps.find(s => s.action === kind.action && s.status === 'pending')!;
         step.status = 'running';
         step.ts = Date.now();
-        job.phase = 'node';
-        job.node = { unit: nodeUnit(), startedAt: Date.now(), instances: await this.deps.running() };
+        job.phase = kind.action;
+        const run: ScriptRun = { unit: kind.unit(), startedAt: Date.now(), instances: await this.deps.running() };
+        job[kind.action] = run;
         // saved before: the script stops ioBroker and with it this process
-        await this.setState('rollout', `Node.js ${step.to} wird installiert, ioBroker startet dafür neu`);
+        await this.setState('rollout', `${kind.name(step.to!)} wird installiert, ioBroker startet dafür neu`);
         try {
-            await this.deps.launchNode(step.to!, job.node.unit, this.nodeWaitSeconds + 900);
+            await kind.launch(step, run.unit, this.nodeWaitSeconds + 900);
         } catch (e) {
-            await this.nodeFailed(`Node.js ${step.to} nicht gestartet: ${e.message}`);
+            await this.scriptFailed(kind, `${kind.name(step.to!)} nicht gestartet: ${e.message}`);
         }
     }
 
-    /** The script for Node.js runs, or ran while this process was gone */
-    private async pollNode(): Promise<void> {
+    /** The script for Node.js or js-controller runs, or ran while this process was gone */
+    private async pollScript(kind: ScriptKind): Promise<void> {
         const job = this.job!;
-        const step = job.steps.find(s => s.action === 'node')!;
-        const node = job.node!;
+        const step = job.steps.find(s => s.action === kind.action)!;
+        const run = job[kind.action]!;
         const dir = this.deps.dataDir;
-        const status = await readNodeStatus(dir);
+        const status = await readNodeStatus(dir, kind.status);
         if (status?.state === 'restored') {
-            await this.nodeFailed(`Node.js ${step.to}: ${status.detail}; Node.js ${step.from} wiederhergestellt`);
+            await this.scriptFailed(
+                kind,
+                `${kind.name(step.to!)}: ${status.detail}; ${kind.name(step.from!)} wiederhergestellt`,
+            );
             return;
         }
         if (status?.state === 'failed') {
-            await this.nodeFailed(`Node.js ${step.to}: ${status.detail}`);
+            await this.scriptFailed(kind, `${kind.name(step.to!)}: ${status.detail}`);
             return;
         }
-        const verdict = await readVerdict(dir);
+        const verdict = await readVerdict(dir, kind.verdict);
         if (status?.state === 'ok' || verdict?.ok) {
-            await this.nodeDone();
+            await this.scriptDone(kind);
             return;
         }
-        const interrupted = `Node.js ${step.to}: Skript wurde unterbrochen, jetzt läuft Node.js ${process.version}; siehe node-update.log`;
+        const interrupted = `${kind.name(step.to!)}: Skript wurde unterbrochen, jetzt läuft ${kind.name(kind.now())}; siehe ${kind.log}`;
         if (status?.state !== 'waiting') {
             // running: the script works (this process normally does not live that long)
-            if (Date.now() - node.startedAt > 60_000 && !(await this.deps.unitActive(node.unit))) {
-                await this.nodeFailed(interrupted);
+            if (Date.now() - run.startedAt > 60_000 && !(await this.deps.unitActive(run.unit))) {
+                await this.scriptFailed(kind, interrupted);
             }
             return;
         }
@@ -317,39 +412,53 @@ export class JobManager {
             // negative: the script goes back to the old version and restarts ioBroker
             return;
         }
-        if (!(await this.deps.unitActive(node.unit))) {
-            await this.nodeFailed(interrupted);
+        if (!(await this.deps.unitActive(run.unit))) {
+            await this.scriptFailed(kind, interrupted);
             return;
         }
-        if (String(semver.major(process.version)) !== step.to) {
-            await writeVerdict(dir, false, `Der Agent läuft weiter unter Node.js ${process.version}`);
+        if (!kind.reached(step)) {
+            await writeVerdict(
+                dir,
+                false,
+                kind.action === 'node'
+                    ? `Der Agent läuft weiter unter Node.js ${process.version}`
+                    : `Installiert ist ${kind.name(kind.now())} statt ${step.to}`,
+                kind.verdict,
+            );
             return;
         }
         const running = new Set(await this.deps.running());
-        const down = node.instances.filter(id => !running.has(id));
+        const down = run.instances.filter(id => !running.has(id));
+        const now = kind.name(kind.now());
         if (!down.length) {
-            await writeVerdict(dir, true);
-            await this.nodeDone();
+            await writeVerdict(dir, true, '', kind.verdict);
+            await this.scriptDone(kind);
         } else if (Date.now() - status.ts > this.nodeWaitSeconds * 1000) {
-            await writeVerdict(dir, false, `Unter Node.js ${process.version} laufen nicht: ${down.join(', ')}`);
-            await this.setState('rollout', `Instanzen starten nicht, zurück zu Node.js ${step.from}`);
+            await writeVerdict(
+                dir,
+                false,
+                `${kind.action === 'node' ? 'Unter' : 'Mit'} ${now} laufen nicht: ${down.join(', ')}`,
+                kind.verdict,
+            );
+            await this.setState('rollout', `Instanzen starten nicht, zurück zu ${kind.name(step.from!)}`);
         } else {
-            await this.setState('rollout', `Node.js ${process.version}: warte auf ${down.join(', ')}`);
+            await this.setState('rollout', `${now}: warte auf ${down.join(', ')}`);
         }
     }
 
-    /** Node.js is new: the rest of the steps, or the verification */
-    private async nodeDone(): Promise<void> {
+    /** Node.js or js-controller is new: the rest of the steps, or the verification */
+    private async scriptDone(kind: ScriptKind): Promise<void> {
         const job = this.job!;
-        const step = job.steps.find(s => s.action === 'node')!;
+        const step = job.steps.find(s => s.action === kind.action)!;
+        const now = kind.now();
         step.status = 'ok';
-        step.detail = `${step.from} → ${process.version}`;
-        this.deps.log.info(`Node.js updated: ${step.detail}`);
+        step.detail = `${step.from} → ${now}`;
+        this.deps.log.info(`${kind.name('updated:')} ${step.detail}`);
         if (job.steps.some(s => s.status === 'pending')) {
             job.phase = 'apply';
             await this.save();
             await this.spawnRunner('apply', job.steps, job.files);
-            await this.setState('rollout', `Node.js ${process.version}, weiter mit den Adaptern`);
+            await this.setState('rollout', `${kind.name(now)}, weiter mit den Adaptern`);
         } else {
             job.phase = 'verify';
             job.verifyStartedAt = Date.now();
@@ -357,10 +466,13 @@ export class JobManager {
         }
     }
 
-    /** Nothing after the backup has changed (the script went back to the old version, if it got so far) */
-    private async nodeFailed(reason: string): Promise<void> {
+    /**
+     * Nothing after the backup has changed (the script went back to the old version, if it got so far); a step for
+     * Node.js before stays
+     */
+    private async scriptFailed(kind: ScriptKind, reason: string): Promise<void> {
         const job = this.job!;
-        const step = job.steps.find(s => s.action === 'node')!;
+        const step = job.steps.find(s => s.action === kind.action)!;
         step.status = 'error';
         step.detail = reason;
         job.steps.filter(s => s.status === 'pending').forEach(s => (s.status = 'skipped'));
@@ -420,7 +532,10 @@ export class JobManager {
         }
         if (elapsed >= this.deps.verifySeconds) {
             const n = job.steps.filter(s => s.action !== 'backup').length;
-            await this.finish('done', `${n} Schritte erfolgreich, Instanzen laufen, keine neuen Fehler im Log`);
+            await this.finish(
+                'done',
+                `${n} Schritte erfolgreich, Instanzen laufen, keine neuen Fehler im Log${job.note ? `; ${job.note}` : ''}`,
+            );
         }
     }
 

@@ -323,6 +323,38 @@
                     },
                     "regex": [],
                     "limit": 1
+                },
+                {
+                    "category": "offline",
+                    "name": {
+                        "en": "Update from a USB stick",
+                        "de": "Update vom USB-Stick",
+                        "ru": "Обновление с USB-накопителя",
+                        "pt": "Atualização a partir de uma pen USB",
+                        "nl": "Update vanaf een USB-stick",
+                        "fr": "Mise à jour depuis une clé USB",
+                        "it": "Aggiornamento da chiavetta USB",
+                        "es": "Actualización desde una memoria USB",
+                        "pl": "Aktualizacja z pamięci USB",
+                        "uk": "Оновлення з USB-накопичувача",
+                        "zh-cn": "从 U 盘更新"
+                    },
+                    "severity": "notify",
+                    "description": {
+                        "en": "The update folder of the fleet management on a USB stick was installed, or could not be used",
+                        "de": "Der Update-Ordner der Flottenverwaltung auf einem USB-Stick wurde eingespielt oder konnte nicht verwendet werden",
+                        "ru": "Папка обновления системы управления парком на USB-накопителе была установлена или не могла быть использована",
+                        "pt": "A pasta de atualização da gestão de frota numa pen USB foi instalada ou não pôde ser utilizada",
+                        "nl": "De updatemap van het vlootbeheer op een USB-stick is geïnstalleerd of kon niet worden gebruikt",
+                        "fr": "Le dossier de mise à jour de la gestion de flotte sur une clé USB a été installé ou n'a pas pu être utilisé",
+                        "it": "La cartella di aggiornamento della gestione della flotta su una chiavetta USB è stata installata o non è stato possibile utilizzarla",
+                        "es": "La carpeta de actualización de la gestión de flota en una memoria USB se ha instalado o no se ha podido utilizar",
+                        "pl": "Folder aktualizacji systemu zarządzania flotą na pamięci USB został zainstalowany lub nie mógł zostać użyty",
+                        "uk": "Папку оновлення системи керування парком на USB-накопичувачі було встановлено або її не вдалося використати",
+                        "zh-cn": "U 盘上设备群管理的更新文件夹已安装，或无法使用"
+                    },
+                    "regex": [],
+                    "limit": 10
                 }
             ]
         }
@@ -582,6 +614,92 @@
                 "read": true,
                 "write": false,
                 "def": "[]"
+            },
+            "native": {}
+        },
+        {
+            "_id": "offline",
+            "type": "channel",
+            "common": {
+                "name": {
+                    "en": "Offline update from a USB stick",
+                    "de": "Offline-Update vom USB-Stick"
+                }
+            },
+            "native": {}
+        },
+        {
+            "_id": "offline.state",
+            "type": "state",
+            "common": {
+                "role": "text",
+                "name": {
+                    "en": "State of the offline update",
+                    "de": "Zustand des Offline-Updates"
+                },
+                "type": "string",
+                "read": true,
+                "write": false,
+                "def": "",
+                "states": {
+                    "": "no stick",
+                    "invalid": "invalid",
+                    "foreign": "not for this system",
+                    "older": "waits for release",
+                    "copying": "copying",
+                    "ready": "ready",
+                    "running": "running",
+                    "done": "done",
+                    "failed": "failed"
+                }
+            },
+            "native": {}
+        },
+        {
+            "_id": "offline.detail",
+            "type": "state",
+            "common": {
+                "role": "text",
+                "name": {
+                    "en": "Detail of the offline update",
+                    "de": "Detail des Offline-Updates"
+                },
+                "type": "string",
+                "read": true,
+                "write": false,
+                "def": ""
+            },
+            "native": {}
+        },
+        {
+            "_id": "offline.profile",
+            "type": "state",
+            "common": {
+                "role": "text",
+                "name": {
+                    "en": "Profile of the USB stick",
+                    "de": "Profil des USB-Sticks"
+                },
+                "type": "string",
+                "read": true,
+                "write": false,
+                "def": ""
+            },
+            "native": {}
+        },
+        {
+            "_id": "offline.id",
+            "type": "state",
+            "common": {
+                "role": "text",
+                "name": {
+                    "en": "Update folder of the USB stick",
+                    "de": "Update-Ordner des USB-Sticks"
+                },
+                "type": "string",
+                "read": true,
+                "write": false,
+                "def": ""
             },
             "native": {}
         },

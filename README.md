@@ -107,6 +107,19 @@ Since 0.12.0. In the portal the fleet manager sets per asset how it is connected
 - **Traffic.** Every state message (with and without the settings) reports the bytes since the message before: those of the agent itself, counted on its TCP connections (MQTT including TLS handshakes and records, the tunnels of the remote access, the uploads and downloads of logs, backups and packages; not the headers of TCP and IP), and on Linux those of the whole system from `/proc/net/dev` without `lo`, `docker*`, `veth*`, `br-*` and `virbr*`. A counter that went back (a reboot, an interface made anew) gives no value of the system for that period. The counters start again only when the message went out.
 - **Keepalive and TLS.** The keepalive of MQTT in the settings replaces the one of the instance; when it changes, the agent disconnects regularly once the messages in flight are acknowledged and connects again (messages meanwhile wait). On a reconnect the agent offers the TLS session of the connection before (kept in memory only), so the handshake needs no certificates: a few hundred bytes instead of a few kilobytes, if the broker keeps its sessions long enough. Its own HTTPS requests reuse their TLS sessions the same way.
 
+### Offline update from a USB stick
+
+Since 0.13.0. For systems without internet, or with a link too slow for an update: on the page of a profile the portal builds a folder `beekeeper-update` with everything the chosen systems need (the npm packages of the adapters with all dependencies, those of the versions installed now for the way back, packages of the server, Node.js from NodeSource and js-controller if needed), signed by the fleet management. Extract it onto a USB stick (FAT32, exFAT, NTFS or ext4; at the top or one folder below) and plug it in.
+
+- **Finding.** Every 30 seconds the agent looks for `beekeeper-update/manifest.json` on the mounted file systems below `/media`, `/run/media` and `/mnt`. If a new USB or removable device is not mounted, it mounts it read-only below `iobroker-data/bee.0/stick/` (`sudo mount`, as the installer of ioBroker allows it unless installed with `--hardened`; otherwise mount it yourself) and unmounts it again when done.
+- **Checking.** The certificate of the signature must be issued by the CA of the enrollment and be meant for code signing (no device certificate is); the signature covers the list of all files with their SHA-256. The folder must be of this tenant and name this device. A modified, foreign or unsigned folder is ignored and reported.
+- **Deciding.** The stick brings the desired state of the system. If it is the profile the agent has already, the stick only supplies the packages. If it is newer than the desired state the agent knows, the agent takes it; an older one is not used. Over radio the agent reports the stick with its next heartbeat, and the fleet management then releases the profile that waits for it, so only the desired state goes over the link.
+- **Copying.** The agent copies what this system needs into `iobroker-data/bee.0/offline/<id>/` (checking every file against the signed list and the free space first), then reports *the stick can be pulled* and unmounts it. The copy goes once the job is done.
+- **Updating.** The job runs as usual (backup, Node.js, js-controller, adapters, verification, rollback on failure), without the maintenance window. npm gets the packages from a registry that the agent serves from the copy on 127.0.0.1 only; adapters are installed with `iobroker url iobroker.<name>@<version>`, so the repository of ioBroker is not needed. Node.js is installed from the `.deb` files of the copy.
+- **js-controller** only from a stick, only upwards and only with one host: the script `controller-update.sh` (started with `sudo systemd-run`, like the update of Node.js) stops ioBroker, installs the version with npm as the owner of the ioBroker directory, starts ioBroker and waits for the verdict of the agent: the new version runs and all instances that ran before run again. Otherwise it installs the version before from the copy. Needs systemd (not Docker).
+- **Result.** The states `offline.*` and the notification *Offline update* say what happened; the fleet management gets the result with the next connection. A stick that was used once (done or failed) is not used again; a new folder is needed.
+- **Limits.** Packages that run a script on installation (native modules) work offline only with binaries in the package or with build tools on the system (npm then takes the headers of Node.js from `/usr/include/node`). After an update of Node.js from the stick, a native module without N-API must be built again; js-controller does that on its own, but loads the headers of Node.js from the internet for it, so without internet the instance does not start, and the update of Node.js goes back. Updates of the operating system are not on the stick.
+
 ## Configuration
 
 | Tab | Setting | Meaning |
@@ -140,13 +153,14 @@ Since 0.12.0. In the portal the fleet manager sets per asset how it is connected
 | `job.state`, `job.detail`, `job.steps` | current or last job |
 | `control.halted` | emergency stop of the fleet is active |
 | `control.refresh`, `control.check` | buttons: send inventory, check desired state now |
+| `offline.state`, `offline.detail`, `offline.id`, `offline.profile` | update folder on a USB stick: what the agent does with it (checked, copying, ready to pull, running, done, failed) |
 | `info.remoteAccess`, `info.remoteAccessBy` | remote access or AI access running now, and by whom with which purpose (`keiner` if none; scripts should use `info.remoteAccess`) |
 
-Files in `iobroker-data/bee.0/`: `device.json` (certificate and key, mode 0600), `desired.json`, `job.json`, `runner.json`, `runner.log` (complete CLI output of all jobs), `tunnels.json` (running remote access sessions, resumed after a restart), `samples.jsonl` (samples not sent yet, see above), and for an update of Node.js `node-update.sh` (copy of the script), `node-status.json`, `node-verdict.json` and `node-update.log` (complete output of the script).
+Files in `iobroker-data/bee.0/`: `device.json` (certificate and key, mode 0600), `desired.json`, `job.json`, `runner.json`, `runner.log` (complete CLI output of all jobs), `tunnels.json` (running remote access sessions, resumed after a restart), `samples.jsonl` (samples not sent yet, see above), and for an update of Node.js `node-update.sh` (copy of the script), `node-status.json`, `node-verdict.json` and `node-update.log` (complete output of the script); for an update of js-controller the same with `controller-`. From a USB stick: `offline.json` (what the agent did with which folder), `offline/<id>/` (the copy, removed after the job) and `stick/` (mount points of sticks the agent mounted itself).
 
 ## Not in this version
 
-Updates of js-controller through the fleet (with a watchdog outside ioBroker), vis-2 project distribution, recording of console sessions, signed artifacts. See the concept of the beekeeper project.
+Updates of js-controller through the fleet over the network (from a USB stick only, see above), updates of the operating system, vis-2 project distribution, recording of console sessions, signed artifacts. See the concept of the beekeeper project.
 
 ## Development
 
@@ -163,6 +177,9 @@ npm test          # unit tests of planner, preflight and diff
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+
+- Offline update from a USB stick: the agent finds a signed folder of the fleet management (mounting the stick read-only if needed), copies what the system needs and runs the update from a local package source, also of Node.js and js-controller; over radio the stick releases the waiting profile
 
 ### 0.12.0 (2026-12-06)
 

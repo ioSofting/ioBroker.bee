@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { controllerBlockers, controllerPlan } from '../src/lib/controller';
 import { checkDependencies, computePlan, foreignAdapters, rollbackPlan } from '../src/lib/planner';
 import { compare, preflight } from '../src/lib/preflight';
 import type { DesiredMessage, ProfileAdapter } from '../src/lib/protocol';
@@ -157,5 +158,68 @@ describe('transport', () => {
         assert.ok(list.length > 100);
         // Let's Encrypt root, as example of a public CA for the broker certificate
         assert.ok(list.slice(0, -1).some(pem => new X509Certificate(pem).subject.includes('ISRG Root X1')));
+    });
+});
+
+describe('planner: job from a USB stick', () => {
+    const d = (): DesiredMessage =>
+        desired({ admin: { version: '7.7.2' }, bee: { version: '0.13.0' } }, {});
+    const installed = { admin: '7.6.17', bee: '0.13.0' };
+    const show = (plan: ReturnType<typeof computePlan>): string[] =>
+        plan.map(s => `${s.action} ${s.adapter ?? '-'} ${s.from ?? '-'} ${s.to ?? '-'}`);
+
+    it('plans Node.js only if the stick has its package, then js-controller, then the adapters', () => {
+        assert.deepEqual(
+            show(
+                computePlan(d(), installed, 'bee', undefined, 'v20.18.1', {
+                    nodeAvailable: major => major === '22',
+                    controller: { from: '7.0.6', to: '7.0.7' },
+                }),
+            ),
+            ['node - v20.18.1 22', 'controller - 7.0.6 7.0.7', 'upgrade admin 7.6.17 7.7.2'],
+        );
+        assert.deepEqual(
+            show(computePlan(d(), installed, 'bee', undefined, 'v20.18.1', { nodeAvailable: () => false })),
+            ['upgrade admin 7.6.17 7.7.2'],
+        );
+        // without the stick as before
+        assert.deepEqual(show(computePlan(d(), installed, 'bee', undefined, 'v20.18.1')), [
+            'node - v20.18.1 22',
+            'upgrade admin 7.6.17 7.7.2',
+        ]);
+    });
+
+    it('takes js-controller only upwards, and never back in a rollback', () => {
+        assert.deepEqual(
+            show(computePlan(d(), installed, 'bee', undefined, 'v22.12.0', { controller: { from: '7.0.7', to: '7.0.6' } })),
+            ['upgrade admin 7.6.17 7.7.2'],
+        );
+        const steps = computePlan(d(), installed, 'bee', undefined, 'v22.12.0', {
+            controller: { from: '7.0.6', to: '7.0.7' },
+        }).map(s => ({ ...s, status: 'ok' as const }));
+        assert.deepEqual(
+            rollbackPlan(steps).map(s => `${s.action} ${s.adapter}`),
+            ['downgrade admin'],
+        );
+    });
+
+    it('says why js-controller stays', () => {
+        const packages = ['iobroker.js-controller@7.0.7', 'iobroker.js-controller@7.0.6'];
+        const base = { target: '7.0.7', installed: '7.0.6', otherHosts: 0, packages, blockers: [] as string[] };
+        assert.deepEqual(controllerPlan(base), { controller: { from: '7.0.6', to: '7.0.7' } });
+        assert.deepEqual(controllerPlan({ ...base, target: null }), {});
+        assert.deepEqual(controllerPlan({ ...base, installed: '7.0.7' }), {});
+        assert.deepEqual(controllerPlan({ ...base, installed: '7.1.0' }), {});
+        assert.match(controllerPlan({ ...base, otherHosts: 1 }).note!, /nur auf einem System mit einem Host möglich \(hier 2\)/);
+        assert.match(
+            controllerPlan({ ...base, blockers: ['ioBroker läuft nicht als systemd-Dienst'] }).note!,
+            /^js-controller bleibt 7.0.6: ioBroker läuft nicht als systemd-Dienst/,
+        );
+        assert.match(
+            controllerPlan({ ...base, packages: ['iobroker.js-controller@7.0.7'] }).note!,
+            /iobroker.js-controller@7.0.6 fehlt auf dem Stick/,
+        );
+        assert.deepEqual(controllerBlockers({ platform: 'win32', service: null, sudo: false }), ['nur unter Linux möglich']);
+        assert.equal(controllerBlockers({ platform: 'linux', service: 'iobroker', sudo: true }).length, 0);
     });
 });

@@ -96,5 +96,10 @@
     "Unit": "Unidade",
     "Decimals": "Casas decimais",
     "Key (optional)": "Chave (opcional)",
-    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "O heartbeat e o keepalive aplicam-se enquanto a gestão de frota não definir outra coisa para o tipo de ligação deste equipamento (normal, móvel, rádio); então o agente mede e envia com a frequência ali definida."
+    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "O heartbeat e o keepalive aplicam-se enquanto a gestão de frota não definir outra coisa para o tipo de ligação deste equipamento (normal, móvel, rádio); então o agente mede e envia com a frequência ali definida.",
+    "Offline update": "Atualização offline",
+    "Without internet, the fleet management can deliver an update folder for this asset on a USB stick. Plug the stick in: the agent checks the signature, copies the packages and installs them; the stick can be removed when the state says ready. The maintenance window does not apply to it, the conditions do.": "Sem internet, a gestão de frota pode fornecer uma pasta de atualização para esta instalação numa pen USB. Insira a pen: o agente verifica a assinatura, copia os pacotes e instala-os; a pen pode ser retirada quando o estado indicar ready. A janela de manutenção não se aplica, as condições sim.",
+    "Profile": "Perfil",
+    "Update folder": "Pasta de atualização",
+    "Detail": "Detalhe"
 }

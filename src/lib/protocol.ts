@@ -90,6 +90,11 @@ export interface StateMessage {
     samples?: SampleBatch;
     /** Bytes sent and received since the previous state message, see TrafficCount (ioBroker.bee from 0.12.0) */
     traffic?: TrafficCount;
+    /**
+     * An update folder of the portal on a stick, and what the agent does with it (ioBroker.bee from 0.13.0), see
+     * OfflineManifest. Missing: no stick, and no copy of one in use.
+     */
+    offline?: OfflineStatus;
 }
 
 /** A position in decimal degrees (WGS 84) */
@@ -1129,11 +1134,21 @@ export const TERMINAL_JOB_STATES: JobState[] = ['done', 'blocked'];
 
 /**
  * A step of a job. node: Node.js to the major line of the profile (from: process.version, to: the major,
- * e.g. "22"); it comes right after the backup and stays when a later step fails. addInstance and
- * removeInstance only for the command 'software', with the instance (e.g. "javascript.1").
+ * e.g. "22"); it comes right after the backup and stays when a later step fails. controller: js-controller to the
+ * version of a stick (OfflineManifest.jsController, from: the installed one), after node, and it stays as well.
+ * addInstance and removeInstance only for the command 'software', with the instance (e.g. "javascript.1").
  */
 export interface JobStep {
-    action: 'backup' | 'node' | 'install' | 'upgrade' | 'downgrade' | 'remove' | 'addInstance' | 'removeInstance';
+    action:
+        | 'backup'
+        | 'node'
+        | 'controller'
+        | 'install'
+        | 'upgrade'
+        | 'downgrade'
+        | 'remove'
+        | 'addInstance'
+        | 'removeInstance';
     adapter?: string;
     instance?: string;
     from?: string | null;
@@ -1158,6 +1173,8 @@ export interface ResultMessage {
      * minutes, or if it fails, the agent goes on with the rule for a backup outside the device as before.
      */
     wantsBackup?: boolean;
+    /** The packages came from this update folder (OfflineManifest.id, ioBroker.bee from 0.13.0) */
+    offline?: string;
 }
 
 export interface EnrollRequest {
@@ -1722,4 +1739,113 @@ export function unpackBatch(batch: SampleBatch): { times: number[]; fields: Reco
         fields[key] = unpackSeries(series, times.length);
     }
     return { times, fields };
+}
+
+/**
+ * Offline update from a USB stick (server from December 2026, ioBroker.bee from 0.13.0). For a profile the portal builds
+ * a folder OFFLINE_DIR with everything its assets need without internet: the npm packages of the target versions with
+ * all their dependencies and those of the versions installed now (for the rollback), packages of the server
+ * (ProfileAdapter.tarball), the Node.js packages of NodeSource and js-controller if asked for. The agent finds the folder
+ * on a stick, checks it, copies what its asset needs and offers the npm packages to npm as a registry on 127.0.0.1
+ * while the job runs.
+ *
+ * In the folder:
+ * - manifest.json: OfflineManifest
+ * - manifest.sig: signature of the bytes of manifest.json (RSA, SHA-256), base64
+ * - signer.crt: certificate of the signing key, issued by the CA of the server with the extended key usage codeSigning,
+ *   which no certificate of a device or of the broker has
+ * - npm/<name>/index.json: the document of the package as the registry sends it (abbreviated), only the versions on
+ *   the stick; npm/<name>/-/<name without scope>-<version>.tgz: the packages (offlinePackageFile)
+ * - packages/<sha256>.tgz: packages of the server (ProfileAdapter.tarball of OfflineAsset.desired)
+ * - node/<file>.deb: Node.js (OfflineDeb)
+ * - LIESMICH.txt: what it is and how to use it
+ */
+export const OFFLINE_DIR = 'beekeeper-update';
+export const OFFLINE_FORMAT = 1;
+/** Extended key usage codeSigning: only the certificate of an update folder has it */
+export const OID_CODE_SIGNING = '1.3.6.1.5.5.7.3.3';
+
+/** Path of the npm package name@version in the folder, e.g. "npm/@iobroker/adapter-core/-/adapter-core-3.2.3.tgz" */
+export function offlinePackageFile(name: string, version: string): string {
+    return `npm/${name}/-/${name.replace(/^@[^/]+\//, '')}-${version}.tgz`;
+}
+
+/** Path of the document of the npm package in the folder */
+export function offlinePackument(name: string): string {
+    return `npm/${name}/index.json`;
+}
+
+/** "name@version" (also "@scope/name@version") to name and version */
+export function splitPackageKey(key: string): { name: string; version: string } | null {
+    const at = key.lastIndexOf('@');
+    return at > 0 ? { name: key.slice(0, at), version: key.slice(at + 1) } : null;
+}
+
+export interface OfflineAsset {
+    assetId: string;
+    /** The device (certificate) the stick is for: the agent finds itself by it */
+    deviceId: string;
+    name: string;
+    /**
+     * Its desired state with the profile of the stick, as the server built it with the folder (also when the profile
+     * waits for a release over radio). The agent takes it when its own desired state is older than the stick; with the
+     * same profile as its own desired state the stick is only the source of the packages.
+     */
+    desired: DesiredMessage;
+    /**
+     * npm packages it needs, "name@version": the versions it gets, the installed ones of what changes (rollback), and
+     * their dependencies
+     */
+    packages: string[];
+    /** Installed adapters whose version is not on the stick (not on npm): going back to them needs the internet */
+    missing?: string[];
+}
+
+/** Node.js from NodeSource (package nodejs) */
+export interface OfflineDeb {
+    /** As dpkg names the architecture: arm64, armhf, amd64 */
+    arch: string;
+    /** Version of the package, e.g. "22.12.0-1nodesource1" */
+    version: string;
+    /** Path in the folder, e.g. "node/nodejs_22.12.0-1nodesource1_arm64.deb" */
+    file: string;
+}
+
+export interface OfflineManifest {
+    format: number;
+    id: string;
+    tenantId: string;
+    createdAt: number;
+    /** Address of the portal that built it, for the display */
+    server: string;
+    profile: { id: string; name: string; hash: string };
+    assets: OfflineAsset[];
+    /**
+     * Node.js for the step to the major line of the profile (DesiredProfile.node), per architecture of the assets that
+     * need it: the newest package of that line, and the ones installed now (rollback). Empty: no asset needs it.
+     */
+    node: OfflineDeb[];
+    /**
+     * js-controller to this version (only upwards, before the adapters, JobStep action controller); its npm packages
+     * are in OfflineAsset.packages. null: the stick leaves js-controller as it is.
+     */
+    jsController: string | null;
+    /** SHA-256 (hex) of every other file in the folder by its path, e.g. "npm/semver/index.json" */
+    files: Record<string, string>;
+}
+
+/** What the agent does with an update folder (StateMessage.offline) */
+export interface OfflineStatus {
+    /** OfflineManifest.id; missing if the folder cannot be read */
+    id?: string;
+    profileId?: string;
+    profileHash?: string;
+    /**
+     * invalid: damaged, or not signed by the server of the agent; foreign: not for this asset; older: another profile
+     * than the desired state of the server, which is newer than the stick (it waits: over radio the server releases the
+     * profile of a stick it built for the asset); copying: copies what the asset needs; ready: copied, the stick may
+     * go; running: the job installs from it; done, failed: how the job ended
+     */
+    state: 'invalid' | 'foreign' | 'older' | 'copying' | 'ready' | 'running' | 'done' | 'failed';
+    detail?: string;
 }

@@ -1,6 +1,6 @@
 import * as utils from '@iobroker/adapter-core';
 import { existsSync, mkdirSync } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import { basename, join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -94,12 +94,17 @@ import {
     launchNodeUpdate,
     nodeBlockers,
     nodeFacts,
+    nodeStep,
     readEngines,
+    run as runCommand,
     serviceOf,
     unitActive,
 } from './lib/node';
-import { ensurePackage, packagesOf, trustedPackageUrl } from './lib/packages';
-import { checkDependencies, computePlan, foreignAdapters } from './lib/planner';
+import { controllerBlockers, controllerPlan, controllerStep, launchControllerUpdate } from './lib/controller';
+import { nodeDebFor, OfflineManager, type OfflineCheck, type OfflineCopy } from './lib/offline';
+import { StickScanner } from './lib/stick';
+import { ensurePackage, packageFile, packagesOf, trustedPackageUrl, type Tarball } from './lib/packages';
+import { checkDependencies, computePlan, foreignAdapters, type PlanOptions } from './lib/planner';
 import { combined, degrees, makePosition, type PositionSource } from './lib/position';
 import { preflight, type Condition } from './lib/preflight';
 import { repoCatalog, repoInfo, type RepoCatalog } from './lib/repo';
@@ -123,6 +128,7 @@ import {
     type JobStep,
     type McpReply,
     type McpRequest,
+    type OfflineStatus,
     type ReplyMessage,
     type RestoreRequest,
     type ResultMessage,
@@ -311,6 +317,11 @@ class BeeAdapter extends utils.Adapter {
     private activeRepoKey = '';
     private lastWaitReason = '';
     private unloading = false;
+    /** Offline update from a USB stick (lib/offline, lib/stick) */
+    private offline: OfflineManager | null = null;
+    private stick: StickScanner | null = null;
+    /** dpkg --print-architecture, once (null: no Debian) */
+    private dpkgArch: Promise<string | null> | null = null;
     /** Open remote access sessions by session id */
     private readonly tunnels = new Map<string, TunnelClient>();
     /** Running shells of the console per session */
@@ -392,18 +403,40 @@ class BeeAdapter extends utils.Adapter {
                 this.errorLog.filter(e => e.ts >= ts && adapters.some(a => e.from.startsWith(`${a}.`))),
             onFinished: (job, result) => this.onJobFinished(job, result),
             running: async () => (await this.instancesOf()).filter(i => i.alive).map(i => i.id),
-            launchNode: async (target, unit, waitSeconds) => {
+            launchNode: async (target, unit, waitSeconds, debs) => {
                 const service = serviceOf(await readFile('/proc/self/cgroup', 'utf8').catch(() => ''));
                 if (!service) {
                     throw new Error('ioBroker läuft nicht als systemd-Dienst');
                 }
-                this.log.warn(`Node.js is updated to ${target}: ioBroker (${service}) restarts (fleet management)`);
-                await launchNodeUpdate({ dir: this.dataDir, target, service, unit, waitSeconds });
+                this.log.warn(
+                    `Node.js is updated to ${target}${debs ? ' from the USB stick' : ''}: ioBroker (${service}) restarts (fleet management)`,
+                );
+                await launchNodeUpdate({ dir: this.dataDir, target, service, unit, waitSeconds, debs });
             },
+            launchController: async (target, unit, waitSeconds, offline) => {
+                const service = serviceOf(await readFile('/proc/self/cgroup', 'utf8').catch(() => ''));
+                if (!service) {
+                    throw new Error('ioBroker läuft nicht als systemd-Dienst');
+                }
+                this.log.warn(
+                    `js-controller is updated to ${target} from the USB stick: ioBroker (${service}) restarts (fleet management)`,
+                );
+                await launchControllerUpdate({
+                    dir: this.dataDir,
+                    to: target,
+                    service,
+                    unit,
+                    waitSeconds,
+                    iobrokerDir: join(utils.controllerDir, '..', '..'),
+                    offline,
+                });
+            },
+            controllerVersion: () => packageVersion(join(utils.controllerDir, '..'), 'js-controller'),
             unitActive: unit => unitActive(unit),
         });
         await this.jobs.load();
         await this.jobs.setHalt(!!this.control?.halt);
+        await this.startOffline();
         this.canRestore = restorable(await restoreFacts());
         // count error log lines of all instances (verification and heartbeat)
         await this.requireLog?.(true);
@@ -445,6 +478,9 @@ class BeeAdapter extends utils.Adapter {
         }
 
         this.intervals.push(this.setInterval(() => void this.jobs?.poll(), 2000));
+        // the USB stick of an offline update: now (the identity is known) and every 30 s
+        void this.offline?.tick();
+        this.intervals.push(this.setInterval(() => void this.offline?.tick(), 30_000));
         // the heartbeat is in lib/telemetry: at the interval of the instance, or as the fleet management sets it
         this.intervals.push(
             this.setInterval(
@@ -587,6 +623,15 @@ class BeeAdapter extends utils.Adapter {
     }
 
     private async onDesired(msg: DesiredMessage | null): Promise<void> {
+        // the desired state of a USB stick stays until the server sends a newer one
+        const accepted = this.offline?.acceptsDesired(msg) ?? true;
+        if (!accepted) {
+            this.log.info(
+                `Desired state of the server (${msg?.profile?.name ?? 'none'}) is older than the one of the USB stick (${this.desired?.profile?.name}): the stick stays`,
+            );
+            return;
+        }
+        await this.offline?.desiredAccepted();
         this.desired = msg;
         await writeJsonAtomic(join(this.dataDir, 'desired.json'), msg);
         this.applyTelemetry();
@@ -598,6 +643,22 @@ class BeeAdapter extends utils.Adapter {
         await this.updateInfoStates();
         this.lastWaitReason = '';
         await this.reconcile();
+        // a stick that waited for this profile is the source now, a copy for another one goes
+        void this.offline?.tick();
+    }
+
+    /**
+     * The desired state of a USB stick replaces the one of the server, as if the server had sent it (OfflineManager)
+     *
+     * @param msg the desired state of the stick
+     */
+    private async adoptDesired(msg: DesiredMessage): Promise<void> {
+        this.desired = msg;
+        await writeJsonAtomic(join(this.dataDir, 'desired.json'), msg);
+        this.applyTelemetry();
+        this.log.info(`Desired state from the USB stick: ${msg.profile?.name} (${msg.mode})`);
+        await this.updateInfoStates();
+        this.lastWaitReason = '';
     }
 
     private async onControl(msg: ControlMessage): Promise<void> {
@@ -612,6 +673,7 @@ class BeeAdapter extends utils.Adapter {
             if (!msg.halt) {
                 await this.reconcile();
             }
+            void this.offline?.tick();
         }
     }
 
@@ -2626,6 +2688,7 @@ class BeeAdapter extends utils.Adapter {
             signal: this.config.signalStateId ? await this.signal() : null,
             position: await this.position(),
             sdWrites: await sdWrites(),
+            offline: this.offline?.report() ?? undefined,
         };
     }
 
@@ -2800,6 +2863,7 @@ class BeeAdapter extends utils.Adapter {
         detail: string,
         steps?: JobFile['steps'],
         wantsBackup = false,
+        offline?: string,
     ): Promise<void> {
         const d = this.desired;
         if (!d?.profile) {
@@ -2815,6 +2879,7 @@ class BeeAdapter extends utils.Adapter {
             detail,
             steps,
             ...(wantsBackup ? { wantsBackup: true } : {}),
+            ...(offline ? { offline } : {}),
         };
         this.persisted.lastResult = msg;
         await this.savePersisted();
@@ -2833,6 +2898,7 @@ class BeeAdapter extends utils.Adapter {
             state: job.state,
             detail: job.detail,
             steps: job.steps,
+            ...(job.offline ? { offline: job.offline.id } : {}),
         };
         this.persisted.lastResult = msg;
         await this.savePersisted();
@@ -2852,7 +2918,10 @@ class BeeAdapter extends utils.Adapter {
         }
         await this.savePersisted();
         this.log.info(`Job ${job.profileName}: ${result} (${job.detail})`);
-        if (result === 'done') {
+        if (job.offline) {
+            // the notification comes with the status of the stick (done or failed)
+            await this.offline?.jobFinished(job.offline.id, result, job.detail);
+        } else if (result === 'done') {
             await this.notify('updated', `Das System wurde auf den Stand ${job.profileName} gebracht.`);
         }
         await this.sendInventory(false);
@@ -2898,7 +2967,11 @@ class BeeAdapter extends utils.Adapter {
             this.jobs.isActive() ||
             this.adapterWaiting ||
             this.backupRunning ||
-            this.restoring
+            this.restoring ||
+            // the packages of a USB stick are being copied, or about to be: the job waits for them instead of going
+            // to the internet
+            this.offline?.copying ||
+            this.offline?.waitsFor(this.desired)
         ) {
             return;
         }
@@ -2917,6 +2990,8 @@ class BeeAdapter extends utils.Adapter {
         if (!d?.profile) {
             return;
         }
+        // the copy of a USB stick with this profile: the packages come from there (offline update)
+        const copy = this.offline?.sourceFor(d) ?? null;
         const inv = await this.inventory(false);
         const installed = installedVersions(inv);
         const key = `${d.profile.hash}:${d.retry}`;
@@ -2925,8 +3000,27 @@ class BeeAdapter extends utils.Adapter {
             this.persisted.results[key] === 'done'
                 ? undefined
                 : Object.fromEntries(Object.entries(inv.software.adapters).map(([n, a]) => [n, a.installedFrom]));
-        const plan = computePlan(d, installed, this.name, from, process.version);
+        const stick = copy ? await this.stickPlanOptions(d, copy, inv) : null;
+        const plan = computePlan(d, installed, this.name, from, process.version, stick?.opts);
         await this.setState('info.onTarget', plan.length === 0, true);
+        if (copy) {
+            const refusal = this.stickRefusal(d, installed);
+            if (refusal) {
+                await this.offline!.refused(copy, refusal);
+            } else if (!plan.length) {
+                await this.offline!.nothingToDo(copy);
+            } else if (this.persisted.results[key] === 'blocked' && this.persisted.lastResult?.offline === copy.id) {
+                // the job of this stick ended blocked while the agent was gone (before the stick heard it): not again
+                await this.offline!.jobFinished(copy.id, 'blocked', this.persisted.lastResult.detail ?? '');
+                return;
+            } else if (this.persisted.results[key] === 'blocked') {
+                // blocked before without the stick (e.g. npm not reachable): the stick is one new attempt; its own
+                // outcome is kept per folder (OfflineManager), so it does not loop
+                delete this.persisted.results[key];
+                await this.savePersisted();
+                this.log.info(`Job ${d.profile.name} was blocked; the USB stick ${copy.id} tries it again`);
+            }
+        }
 
         if (d.mode === 'self') {
             // self-managed: no automatic rollout, only a hint about the new state
@@ -2968,9 +3062,9 @@ class BeeAdapter extends utils.Adapter {
         // drift after an earlier success (e.g. manual change): converge again
         delete this.persisted.results[key];
         const nodeTarget = plan.find(s => s.action === 'node')?.to ?? undefined;
-        // before Node.js a fleet backup of right now, if the fleet backup is on
+        // before Node.js a fleet backup of right now, if the fleet backup is on; not from a stick: no internet for it
         const change =
-            nodeTarget && d.fleetBackup
+            nodeTarget && d.fleetBackup && !copy
                 ? changeBackup(Date.now(), {
                       okAt: this.persisted.fleetBackupOk,
                       askedAt: this.persisted.changeBackupAsked,
@@ -2985,28 +3079,37 @@ class BeeAdapter extends utils.Adapter {
             window: {
                 start: this.config.windowStart || '02:00',
                 end: this.config.windowEnd || '05:00',
-                ignore: !!this.config.ignoreWindow,
+                // plugging in the stick is the deliberate act of a person on site
+                ignore: !!this.config.ignoreWindow || !!copy,
             },
             conditions: (this.config.conditions || []).filter(c => c?.stateId),
             readState: async id => (await this.getForeignStateAsync(id))?.val ?? undefined,
             diskPath: this.dataDir,
             minFreeMb: this.config.minFreeMb || 1024,
             dependencyErrors: checkDependencies(d, installed, {
-                jsController: inv.software.jsController,
+                jsController: stick?.opts.controller?.to ?? inv.software.jsController,
                 node: process.version,
                 nodeMajor: nodeTarget ? Number(nodeTarget) : undefined,
             }),
             nodeErrors: nodeTarget
-                ? { target: nodeTarget, errors: await this.nodeErrors(nodeTarget, inv, plan, change) }
+                ? { target: nodeTarget, errors: await this.nodeErrors(nodeTarget, inv, plan, change, !!copy) }
                 : undefined,
         });
         if (!pf.ok) {
             if (pf.kind === 'block') {
                 this.persisted.results[key] = 'blocked';
-                await this.report('blocked', pf.reason, plan);
-            } else if (pf.reason !== this.lastWaitReason) {
-                this.lastWaitReason = pf.reason;
-                await this.report('waiting', pf.reason, plan);
+                await this.report('blocked', pf.reason, plan, false, copy?.id);
+                if (copy) {
+                    await this.offline!.refused(copy, pf.reason);
+                }
+            } else {
+                if (pf.reason !== this.lastWaitReason) {
+                    this.lastWaitReason = pf.reason;
+                    await this.report('waiting', pf.reason, plan, false, copy?.id);
+                }
+                if (copy) {
+                    await this.offline!.waiting(copy, pf.reason);
+                }
             }
             return;
         }
@@ -3035,25 +3138,243 @@ class BeeAdapter extends utils.Adapter {
         const files: Record<string, string> = {};
         for (const [adapter, tarball] of Object.entries(packagesOf(d, plan))) {
             try {
-                files[adapter] = await ensurePackage(join(this.dataDir, 'packages'), tarball, {
-                    serverUrls: [this.config.enrollUrl, this.creds?.mqttUrl || ''],
-                    ca: trustedCas(this.creds?.ca || ''),
-                    agents: this.traffic.agents,
-                });
+                files[adapter] = await this.serverPackage(tarball, copy);
             } catch (e) {
                 const reason = `Paket für ${adapter} nicht ladbar: ${e.message}`;
                 this.log.warn(reason);
                 if (reason !== this.lastWaitReason) {
                     this.lastWaitReason = reason;
-                    await this.report('waiting', reason, plan);
+                    await this.report('waiting', reason, plan, false, copy?.id);
+                }
+                if (copy) {
+                    await this.offline!.refused(copy, reason);
                 }
                 return;
             }
         }
         this.lastWaitReason = '';
-        this.log.info(`Starting job for ${d.profile.name}: ${plan.map(s => `${s.action} ${s.adapter}`).join(', ')}`);
-        await this.report('preflight', `${plan.length} Schritte geplant, Vorprüfung bestanden`, plan);
-        await this.jobs!.start(d, plan, this.config.backupBeforeUpdate !== false, files);
+        const note = stick?.notes.join('; ') || undefined;
+        this.log.info(
+            `Starting job for ${d.profile.name}${copy ? ` from the USB stick ${copy.id}` : ''}: ${plan.map(s => `${s.action} ${s.adapter ?? s.to}`).join(', ')}${note ? ` (${note})` : ''}`,
+        );
+        await this.report(
+            'preflight',
+            `${plan.length} Schritte geplant, Vorprüfung bestanden${copy ? ', Pakete vom USB-Stick' : ''}${note ? `; ${note}` : ''}`,
+            plan,
+            false,
+            copy?.id,
+        );
+        await this.jobs!.start(d, plan, this.config.backupBeforeUpdate !== false, files, {
+            offline: copy ? { id: copy.id, dir: copy.dir } : undefined,
+            note,
+        });
+        if (copy) {
+            await this.offline!.jobStarted(copy);
+        }
+    }
+
+    /**
+     * A package of the server (ProfileAdapter.tarball) on this device: from the copy of a stick, else loaded from the
+     * server. It stays in packages/: npm notes the file in the package.json of ioBroker.
+     *
+     * @param tarball the package
+     * @param copy the copy of a USB stick, if the job runs from it
+     */
+    private async serverPackage(tarball: Tarball, copy: OfflineCopy | null): Promise<string> {
+        const dir = join(this.dataDir, 'packages');
+        if (copy && /^[0-9a-f]{64}$/.test(tarball.sha256)) {
+            const target = packageFile(dir, tarball.sha256);
+            if (!existsSync(target)) {
+                await mkdir(dir, { recursive: true });
+                await copyFile(join(copy.dir, 'packages', `${tarball.sha256}.tgz`), target);
+            }
+        }
+        // checks the SHA-256 of a file that is there; loads it from the server only if it is not
+        return ensurePackage(dir, tarball, {
+            serverUrls: [this.config.enrollUrl, this.creds?.mqttUrl || ''],
+            ca: trustedCas(this.creds?.ca || ''),
+            agents: this.traffic.agents,
+        });
+    }
+
+    /**
+     * Why a job for this desired state does not run at all from a stick (not managed, own installations); null if it
+     * may. A result blocked before does not count: the stick is a new attempt (reconcileInner).
+     *
+     * @param d the desired state
+     * @param installed installed versions
+     */
+    private stickRefusal(d: DesiredMessage, installed: Record<string, string>): string | null {
+        if (d.mode !== 'managed') {
+            return `Die Anlage ist nicht verwaltet (Modus ${d.mode}): kein Update vom Stick`;
+        }
+        const foreign = foreignAdapters(d, installed);
+        if (foreign.length) {
+            return `Eigeninstallation erkannt (${foreign.join(', ')}): kein Update vom Stick`;
+        }
+        return null;
+    }
+
+    /**
+     * What a job from the copy of a stick does besides the adapters: Node.js if the stick has its package, js-controller
+     * to the version of the stick on a system with one host; and what it leaves as it is, for the result
+     *
+     * @param d the desired state
+     * @param copy the copy (or what the stick offers before the copy)
+     * @param copy.node packages of Node.js for this architecture
+     * @param copy.jsController OfflineManifest.jsController
+     * @param copy.entry the entry of this asset
+     * @param inv the inventory
+     */
+    private async stickPlanOptions(
+        d: DesiredMessage,
+        copy: Pick<OfflineCopy, 'node' | 'jsController' | 'entry'>,
+        inv: Inventory,
+    ): Promise<{ opts: PlanOptions; notes: string[] }> {
+        const notes: string[] = [];
+        const opts: PlanOptions = { nodeAvailable: major => !!nodeDebFor(copy.node, major) };
+        const node = nodeStep(d.profile?.node, process.version);
+        if (node && !opts.nodeAvailable!(node.to!)) {
+            notes.push(
+                `Node.js bleibt ${process.version}: kein Paket für Node.js ${node.to} (${(await this.arch()) ?? 'diese Architektur'}) auf dem Stick`,
+            );
+        }
+        const installedController =
+            packageVersion(join(utils.controllerDir, '..'), 'js-controller') || inv.software.jsController;
+        if (controllerStep(installedController, copy.jsController)) {
+            const plan = controllerPlan({
+                target: copy.jsController,
+                installed: installedController,
+                otherHosts: await this.otherHostCount(),
+                packages: copy.entry.packages,
+                blockers: controllerBlockers(await nodeFacts(false)),
+            });
+            if (plan.controller) {
+                opts.controller = plan.controller;
+            }
+            if (plan.note) {
+                notes.push(plan.note);
+            }
+        }
+        return { opts, notes };
+    }
+
+    /** The other hosts of the system (host objects): js-controller from a stick only with one host */
+    private async otherHostCount(): Promise<number> {
+        const rows = await this.getObjectViewAsync('system', 'host', {
+            startkey: 'system.host.',
+            endkey: 'system.host.香',
+        });
+        return rows.rows.filter(r => r.id !== `system.host.${this.host}`).length;
+    }
+
+    /** dpkg --print-architecture, once */
+    private arch(): Promise<string | null> {
+        this.dpkgArch ??=
+            process.platform === 'linux'
+                ? runCommand('dpkg', ['--print-architecture']).then(r => (r.ok && r.out ? r.out : null))
+                : Promise.resolve(null);
+        return this.dpkgArch;
+    }
+
+    /**
+     * Whether a job would run for the desired state of a stick, with what the stick offers (OfflineManager)
+     *
+     * @param d the desired state
+     * @param offer what the stick has besides the adapters
+     */
+    private async stickCheck(
+        d: DesiredMessage,
+        offer: Pick<OfflineCopy, 'node' | 'jsController' | 'entry'>,
+    ): Promise<OfflineCheck> {
+        if (!d.profile) {
+            return { job: false };
+        }
+        const inv = await this.inventory(false);
+        const installed = installedVersions(inv);
+        const blocked = this.stickRefusal(d, installed);
+        if (blocked) {
+            return { job: false, blocked };
+        }
+        const stick = await this.stickPlanOptions(d, offer, inv);
+        return { job: computePlan(d, installed, this.name, undefined, process.version, stick.opts).length > 0 };
+    }
+
+    /** The offline update: the search for the stick, its copy, its status */
+    private async startOffline(): Promise<void> {
+        this.stick = new StickScanner({ dataDir: this.dataDir, log: this.log });
+        this.offline = new OfflineManager({
+            dataDir: this.dataDir,
+            log: this.log,
+            scanner: this.stick,
+            identity: () =>
+                this.creds
+                    ? {
+                          ca: this.creds.ca,
+                          tenantId: this.creds.tenantId,
+                          deviceId: this.creds.deviceId,
+                          assetId: this.creds.assetId,
+                      }
+                    : null,
+            desired: () => this.desired,
+            halted: () => !!this.control?.halt,
+            arch: () => this.arch(),
+            freeBytes: async () => (await diskInfo(this.dataDir))?.free ?? null,
+            check: (d, offer) => this.stickCheck(d, offer),
+            adopt: d => this.adoptDesired(d),
+            reconcile: () => {
+                this.lastWaitReason = '';
+                void this.reconcile();
+            },
+            jobUses: () => this.jobs?.job?.offline?.id ?? null,
+            onStatus: (status, changed) =>
+                void this.onOfflineStatus(status, changed).catch(e => this.log.warn(`USB stick: ${e.message}`)),
+        });
+        await this.offline.load();
+    }
+
+    /**
+     * The status of the offline update changed: states, log, notification, and the state message right away when its
+     * state changed
+     *
+     * @param status the status
+     * @param changed its state changed, not only the detail
+     */
+    private async onOfflineStatus(status: OfflineStatus | null, changed: boolean): Promise<void> {
+        await this.setState('offline.state', status?.state ?? '', true);
+        await this.setState('offline.detail', status?.detail ?? '', true);
+        await this.setState('offline.id', status?.id ?? '', true);
+        const profile =
+            status?.profileHash && this.offline?.state.copy?.profile.hash === status.profileHash
+                ? this.offline.state.copy.profile.name
+                : status?.profileHash && this.desired?.profile?.hash === status.profileHash
+                  ? this.desired.profile.name
+                  : '';
+        await this.setState('offline.profile', profile, true);
+        if (!changed) {
+            return;
+        }
+        if (status) {
+            const text = `USB stick${status.id ? ` ${status.id}` : ''}: ${status.state}${status.detail ? ` (${status.detail})` : ''}`;
+            if (status.state === 'failed' || status.state === 'invalid') {
+                this.log.warn(text);
+            } else {
+                this.log.info(text);
+            }
+            if (status.state === 'done' && status.id) {
+                await this.notify(
+                    'offline',
+                    `Update vom USB-Stick${profile ? ` (${profile})` : ''} abgeschlossen: ${status.detail ?? ''}`,
+                );
+            } else if (status.state === 'failed') {
+                await this.notify(
+                    'offline',
+                    `Update vom USB-Stick${profile ? ` (${profile})` : ''} nicht möglich: ${status.detail ?? ''}`,
+                );
+            }
+        }
+        // the portal sees it now, not only with the next heartbeat
+        await this.heartbeat();
     }
 
     /**
@@ -3071,12 +3392,13 @@ class BeeAdapter extends utils.Adapter {
         inv: Inventory,
         plan: JobStep[],
         change?: ChangeBackup,
+        offline = false,
     ): Promise<string[]> {
         const changed = new Set(plan.map(s => s.adapter));
         const names = ['js-controller', ...Object.keys(inv.software.adapters).filter(n => !changed.has(n))];
         const recent = recentOffDeviceBackup(inv.backup, Date.now(), this.persisted.fleetBackupOk);
         return [
-            ...nodeBlockers(await nodeFacts(recent || (!!change && change.step !== 'without'))),
+            ...nodeBlockers(await nodeFacts(recent || (!!change && change.step !== 'without')), offline),
             ...(change?.step === 'without' && !recent ? [`Sicherung vor dem Eingriff ${change.why}`] : []),
             ...engineConflicts(Number(target), readEngines(join(utils.controllerDir, '..', '..'), names)),
         ];
@@ -3092,7 +3414,7 @@ class BeeAdapter extends utils.Adapter {
     }
 
     private async notify(
-        category: 'modeChanged' | 'updateAvailable' | 'updated' | 'rejected',
+        category: 'modeChanged' | 'updateAvailable' | 'updated' | 'rejected' | 'offline',
         message: string,
     ): Promise<void> {
         try {

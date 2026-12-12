@@ -473,6 +473,76 @@
                             "width": "20%"
                         }
                     ]
+                },
+                "_offlineHeader": {
+                    "type": "header",
+                    "text": "Offline update",
+                    "size": 5,
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "_offlineText": {
+                    "type": "staticText",
+                    "text": "Without internet, the fleet management can deliver an update folder for this asset on a USB stick. Plug the stick in: the agent checks the signature, copies the packages and installs them; the stick can be removed when the state says ready. The maintenance window does not apply to it, the conditions do.",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "_offlineState": {
+                    "type": "state",
+                    "oid": "offline.state",
+                    "label": "State",
+                    "narrow": true,
+                    "addColon": true,
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 3,
+                    "lg": 3,
+                    "xl": 3
+                },
+                "_offlineProfile": {
+                    "type": "state",
+                    "oid": "offline.profile",
+                    "label": "Profile",
+                    "narrow": true,
+                    "addColon": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 4,
+                    "lg": 4,
+                    "xl": 4
+                },
+                "_offlineId": {
+                    "type": "state",
+                    "oid": "offline.id",
+                    "label": "Update folder",
+                    "narrow": true,
+                    "addColon": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 5,
+                    "lg": 5,
+                    "xl": 5
+                },
+                "_offlineDetail": {
+                    "type": "state",
+                    "oid": "offline.detail",
+                    "label": "Detail",
+                    "narrow": true,
+                    "addColon": true,
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 }
             }
         },

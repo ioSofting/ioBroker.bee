@@ -1,4 +1,5 @@
 import semver from 'semver';
+import { controllerStep } from './controller';
 import { nodeStep } from './node';
 import type { DesiredMessage, JobStep } from './protocol';
 import { compareVersions } from './util';
@@ -33,8 +34,16 @@ export function foreignAdapters(desired: DesiredMessage, installed: Installed): 
         .sort();
 }
 
+/** What a job from the copy of a USB stick may do besides the adapters (offline update) */
+export interface PlanOptions {
+    /** Node.js only to a major line whose package is on the stick */
+    nodeAvailable?: (major: string) => boolean;
+    /** js-controller to the version of the stick, after Node.js and before the adapters (see controllerPlan) */
+    controller?: { from: string; to: string };
+}
+
 /**
- * Steps to reach the profile. Node.js comes first, the agent (bee) always last.
+ * Steps to reach the profile. Node.js comes first, then js-controller (only from a stick), the agent (bee) always last.
  *
  * @param desired desired state of the server
  * @param installed installed versions
@@ -43,6 +52,7 @@ export function foreignAdapters(desired: DesiredMessage, installed: Installed): 
  *     same version installed from somewhere else, the package is installed once more (a build that kept
  *     the version number). Only given as long as that was not tried yet for this job.
  * @param node the running Node.js (process.version); with it a step to the major line of the profile
+ * @param opts a job from a USB stick
  */
 export function computePlan(
     desired: DesiredMessage,
@@ -50,6 +60,7 @@ export function computePlan(
     selfName = 'bee',
     from?: Record<string, string | undefined>,
     node?: string,
+    opts: PlanOptions = {},
 ): JobStep[] {
     const steps: JobStep[] = [];
     if (!desired.profile) {
@@ -82,15 +93,23 @@ export function computePlan(
     // removals first (frees space), then installs/updates alphabetically, the agent last
     const rank = (s: JobStep): number => (s.adapter === selfName ? 2 : s.action === 'remove' ? 0 : 1);
     steps.sort((a, b) => rank(a) - rank(b) || a.adapter!.localeCompare(b.adapter!));
-    // Node.js before everything else: the new versions may need it
+    // Node.js before everything else: the new versions may need it; js-controller after it, as it may need it as well
+    const first: JobStep[] = [];
     const step = node ? nodeStep(desired.profile.node, node) : null;
-    return step ? [step, ...steps] : steps;
+    if (step && (!opts.nodeAvailable || opts.nodeAvailable(step.to!))) {
+        first.push(step);
+    }
+    const controller = opts.controller ? controllerStep(opts.controller.from, opts.controller.to) : null;
+    if (controller) {
+        first.push(controller);
+    }
+    return [...first, ...steps];
 }
 
-/** Steps that restore the previous state after a failed rollout (reverse order); Node.js stays */
+/** Steps that restore the previous state after a failed rollout (reverse order); Node.js and js-controller stay */
 export function rollbackPlan(steps: JobStep[]): JobStep[] {
     return steps
-        .filter(s => s.action !== 'backup' && s.action !== 'node' && s.status === 'ok')
+        .filter(s => s.action !== 'backup' && s.action !== 'node' && s.action !== 'controller' && s.status === 'ok')
         .reverse()
         .map(s => {
             if (s.action === 'install') {

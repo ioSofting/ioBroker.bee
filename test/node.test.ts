@@ -288,16 +288,18 @@ describe('node: script', { skip: process.platform !== 'linux' && !process.env.BE
             'echo "   nodejs | $m.4.0-1nodesource1 | https://deb.nodesource.com/node_$m.x nodistro/main arm64 Packages"',
             'echo "   nodejs | $m.3.0-1nodesource1 | https://deb.nodesource.com/node_$m.x nodistro/main arm64 Packages"',
         ].join('\n'),
+        dpkg: '[ "$1" = --print-architecture ] && echo arm64',
         'apt-get': [
             'echo "apt-get $*" >> "$STATE/calls"',
-            'for a in "$@"; do case $a in nodejs=*) v=${a#nodejs=} ;; esac; done',
+            // nodejs=<version> from the source, or a package file nodejs_<version>_<arch>.deb (USB stick)
+            'for a in "$@"; do case $a in nodejs=*) v=${a#nodejs=} ;; */nodejs_*.deb) f=${a##*/nodejs_}; v=${f%_*} ;; esac; done',
             '[ -z "${v:-}" ] && exit 0',
             '[ -f "$STATE/fail-install" ] && [ "${v%%.*}" = "$(cat "$STATE/fail-install")" ] && exit 100',
             'echo "$v" > "$STATE/pkg"; echo "v${v%%-*}" > "$STATE/node"',
         ].join('\n'),
     };
 
-    function run(o: { verdict?: string; failInstall?: string; wait?: number; noSource?: boolean }): {
+    function run(o: { verdict?: string; failInstall?: string; wait?: number; noSource?: boolean; debs?: string[] }): {
         status: { state: string; detail: string };
         calls: string;
         source: string;
@@ -309,8 +311,12 @@ describe('node: script', { skip: process.platform !== 'linux' && !process.env.BE
         const state = join(root, 'state');
         const data = join(root, 'data');
         const apt = join(root, 'apt');
-        for (const d of [bin, state, data, apt]) {
+        const debs = join(root, 'debs');
+        for (const d of [bin, state, data, apt, debs]) {
             mkdirSync(d);
+        }
+        for (const deb of o.debs ?? []) {
+            writeFileSync(join(debs, deb), '');
         }
         for (const [name, body] of Object.entries(stubs)) {
             writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`);
@@ -331,7 +337,8 @@ describe('node: script', { skip: process.platform !== 'linux' && !process.env.BE
                 'Types: deb\nURIs: https://deb.nodesource.com/node_20.x\nSuites: nodistro\n',
             );
         }
-        const r = spawnSync('bash', [script, data, '22', 'iobroker.service', String(o.wait ?? 0)], {
+        const args = [script, data, '22', 'iobroker.service', String(o.wait ?? 0), ...(o.debs ? [debs] : [])];
+        const r = spawnSync('bash', args, {
             env: {
                 ...process.env,
                 PATH: `${bin}${delimiter}${process.env.PATH}`,
@@ -401,5 +408,37 @@ describe('node: script', { skip: process.platform !== 'linux' && !process.env.BE
         const r = run({ noSource: true });
         assert.equal(r.status.state, 'failed');
         assert.equal(r.calls, '');
+    });
+
+    const stick = [
+        'nodejs_22.9.0-1nodesource1_arm64.deb',
+        'nodejs_22.12.0-1nodesource1_arm64.deb',
+        'nodejs_22.13.0-1nodesource1_amd64.deb',
+        'nodejs_20.18.0-1nodesource1_arm64.deb',
+    ];
+
+    it('installs the newest package of the stick without apt-get update, the source follows', () => {
+        const r = run({ verdict: '{"ok":true}\n', wait: 30, debs: stick });
+        assert.equal(r.status.state, 'ok');
+        assert.equal(r.node, 'v22.12.0', 'the newest of the line for this architecture');
+        assert.match(r.calls, /apt-get install [^\n]*\/nodejs_22\.12\.0-1nodesource1_arm64\.deb/);
+        assert.doesNotMatch(r.calls, /update/);
+        assert.match(r.source, /node_22\.x/);
+    });
+
+    it('goes back with the old package of the stick', () => {
+        const r = run({ verdict: '{"ok":false,"reason":"x"}\n', wait: 30, debs: stick });
+        assert.equal(r.status.state, 'restored');
+        assert.equal(r.node, 'v20.18.0');
+        assert.match(r.calls, /apt-get install [^\n]*\/nodejs_20\.18\.0-1nodesource1_arm64\.deb/);
+        assert.doesNotMatch(r.calls, /update/);
+        assert.match(r.source, /node_20\.x/);
+    });
+
+    it('takes apt when the stick has no package of the line', () => {
+        const r = run({ verdict: '{"ok":true}\n', wait: 30, debs: ['nodejs_20.18.0-1nodesource1_arm64.deb'] });
+        assert.equal(r.status.state, 'ok');
+        assert.equal(r.node, 'v22.4.0');
+        assert.match(r.calls, /update/);
     });
 });

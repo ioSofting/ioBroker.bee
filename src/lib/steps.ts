@@ -29,7 +29,8 @@ export function cliArgs(step: JobStep, file?: string): string[][] {
         case 'backup':
             return [['backup']];
         case 'node':
-            // not with the CLI, see node.ts
+        case 'controller':
+            // not with the CLI: scripts as root, see node.ts and controller.ts
             return [];
         case 'install':
             // installs the package and creates one instance
@@ -125,20 +126,24 @@ export interface StepHost {
  * @param step the step
  * @param host where it runs
  * @param pkg local package (tgz) instead of npm, see cliArgs
+ * @param offline the packages come from the registry of a USB stick (offline update): always "url" with the npm
+ *     package, never "upgrade" or "add" with a version, which load the repository of ioBroker from the internet
  */
 export async function executeStep(
     step: JobStep,
     host: StepHost,
     pkg?: string,
+    offline = false,
 ): Promise<CallResult & { mismatch: string | null }> {
     const needsVersion = (): boolean =>
         !!step.adapter && !['backup', 'addInstance', 'removeInstance'].includes(step.action);
     const check = async (r: CallResult): Promise<string | null> =>
         r.code === 0 ? stepMismatch(step, r.output, needsVersion() ? await host.installed(step.adapter!) : null) : null;
 
-    let result = await runCalls(cliArgs(step, pkg), args => host.run(args));
+    const calls = (!pkg && offline && npmArgs(step)) || cliArgs(step, pkg);
+    let result = await runCalls(calls, args => host.run(args));
     let mismatch = await check(result);
-    const alt = pkg ? null : npmArgs(step);
+    const alt = pkg || offline ? null : npmArgs(step);
     if (alt && (result.code !== 0 || mismatch) && NOT_IN_REPO.test(result.output)) {
         host.note(`[npm] ${step.adapter} is not in the repositories of this system: from npm, as admin installs it`);
         const r = await runCalls(alt, args => host.run(args));

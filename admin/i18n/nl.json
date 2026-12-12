@@ -96,5 +96,10 @@
     "Unit": "Eenheid",
     "Decimals": "Decimalen",
     "Key (optional)": "Sleutel (optioneel)",
-    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "Heartbeat en keepalive gelden zolang het vlootbeheer niets anders instelt voor het verbindingstype van deze installatie (normaal, mobiel, radio); dan meet en verzendt de agent zo vaak als daar ingesteld."
+    "Heartbeat and keepalive apply as long as the fleet management sets nothing else for the kind of connection of this asset (normal, mobile, radio); then the agent measures and sends as often as set there.": "Heartbeat en keepalive gelden zolang het vlootbeheer niets anders instelt voor het verbindingstype van deze installatie (normaal, mobiel, radio); dan meet en verzendt de agent zo vaak als daar ingesteld.",
+    "Offline update": "Offline-update",
+    "Without internet, the fleet management can deliver an update folder for this asset on a USB stick. Plug the stick in: the agent checks the signature, copies the packages and installs them; the stick can be removed when the state says ready. The maintenance window does not apply to it, the conditions do.": "Zonder internet kan het vlootbeheer een updatemap voor deze installatie op een USB-stick leveren. Steek de stick in: de agent controleert de handtekening, kopieert de pakketten en installeert ze; de stick kan worden verwijderd zodra de status ready aangeeft. Het onderhoudsvenster geldt hiervoor niet, de voorwaarden wel.",
+    "Profile": "Profiel",
+    "Update folder": "Updatemap",
+    "Detail": "Detail"
 }
