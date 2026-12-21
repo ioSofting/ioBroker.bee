@@ -160,6 +160,7 @@ import {
     telemetryInfo,
     type OwnValueSetting,
 } from './lib/telemetry';
+import { normalizeVendorRepo, planVendorRepo, VENDOR_REPO_WRITES } from './lib/vendorRepo';
 import { TrafficMeter } from './lib/traffic';
 import { Transport, trustedCas } from './lib/transport';
 import { CONSOLE, consoleMessage, metaPort, type TunnelStream } from './lib/tunnel';
@@ -252,6 +253,8 @@ interface Persisted {
     fleetBackupFailed?: { ts: number; message: string };
     /** A job that updates Node.js asked for a fleet backup right before it (ResultMessage.wantsBackup) */
     changeBackupAsked?: number;
+    /** The row in the repositories of admin the agent made for DesiredMessage.vendorRepo (lib/vendorRepo) */
+    vendorRepo?: string;
     notified: Record<string, number>;
 }
 
@@ -318,6 +321,10 @@ class BeeAdapter extends utils.Adapter {
     /** The repositories set in admin: read on start and when admin loads them again */
     private repos: RepoCatalog | undefined;
     private activeRepoKey = '';
+    /** Checks of the vendor repository run one after the other: each reads and writes the same two objects */
+    private vendorRepoRun: Promise<void> = Promise.resolve();
+    /** When the agent wrote the vendor repository into the system settings (ms), see VENDOR_REPO_WRITES */
+    private vendorRepoWrites: number[] = [];
     private lastWaitReason = '';
     private unloading = false;
     /** Offline update from a USB stick (lib/offline, lib/stick) */
@@ -458,6 +465,7 @@ class BeeAdapter extends utils.Adapter {
         await this.subscribeForeignObjectsAsync('system.repositories');
         await this.subscribeForeignObjectsAsync('system.config');
         await this.readRepos();
+        this.checkVendorRepo();
         await this.updateInfoStates();
         await this.startTelemetry();
         this.ai = new AiAccessManager({
@@ -645,6 +653,7 @@ class BeeAdapter extends utils.Adapter {
         this.desired = msg;
         await writeJsonAtomic(join(this.dataDir, 'desired.json'), msg);
         this.applyTelemetry();
+        this.checkVendorRepo();
         this.log.info(
             msg?.profile
                 ? `Desired state: ${msg.profile.name} (${msg.mode}${msg.retry ? `, retry ${msg.retry}` : ''})`
@@ -666,6 +675,7 @@ class BeeAdapter extends utils.Adapter {
         this.desired = msg;
         await writeJsonAtomic(join(this.dataDir, 'desired.json'), msg);
         this.applyTelemetry();
+        this.checkVendorRepo();
         this.log.info(`Desired state from the USB stick: ${msg.profile?.name} (${msg.mode})`);
         await this.updateInfoStates();
         this.lastWaitReason = '';
@@ -681,6 +691,7 @@ class BeeAdapter extends utils.Adapter {
         if (changed) {
             this.log.warn(msg.halt ? `Emergency stop: ${msg.reason || 'no reason given'}` : 'Emergency stop released');
             if (!msg.halt) {
+                this.checkVendorRepo();
                 await this.reconcile();
             }
             void this.offline?.tick();
@@ -2363,7 +2374,100 @@ class BeeAdapter extends utils.Adapter {
         } else {
             return;
         }
+        this.checkVendorRepo();
         await this.sendInventory(false);
+    }
+
+    /**
+     * The vendor repository of the fleet management as the first row in admin, active and with priority
+     * (DesiredMessage.vendorRepo, lib/vendorRepo): on start, for a new desired state and whenever someone changes the
+     * repositories, because admin sorts the active ones by its rows. Not during the emergency stop.
+     */
+    private checkVendorRepo(): void {
+        this.vendorRepoRun = this.vendorRepoRun
+            .then(() => this.applyVendorRepo())
+            .catch(e => this.log.warn(`Vendor repository not set: ${(e as Error).message}`));
+    }
+
+    private async applyVendorRepo(): Promise<void> {
+        const source = normalizeVendorRepo(this.desired?.vendorRepo);
+        const own = this.persisted.vendorRepo ?? null;
+        if (this.unloading || this.control?.halt || (!source && !own)) {
+            return;
+        }
+        if (!source && this.desired?.vendorRepo) {
+            this.log.warn('Vendor repository of the fleet management ignored: name or link is not valid');
+            return;
+        }
+        const repos = await this.getForeignObjectAsync('system.repositories');
+        const config = await this.getForeignObjectAsync('system.config');
+        if (!repos || !config) {
+            return;
+        }
+        const plan = planVendorRepo(repos.native?.repositories, config.common?.activeRepo, source, own);
+        if (plan.repositories || plan.activeRepo) {
+            const now = Date.now();
+            this.vendorRepoWrites = this.vendorRepoWrites.filter(ts => now - ts < 3_600_000);
+            if (this.vendorRepoWrites.length >= VENDOR_REPO_WRITES) {
+                this.log.warn(
+                    `Vendor repository: something else changes the repositories again and again, the agent leaves them for now`,
+                );
+                return;
+            }
+            this.vendorRepoWrites.push(now);
+        }
+        // first the note of the own row: a row without it would stay for ever after the source is switched off
+        if (source && plan.own !== own) {
+            await this.keepVendorRepo(plan.own);
+        }
+        if (plan.repositories) {
+            repos.native.repositories = plan.repositories as typeof repos.native.repositories;
+            await this.setForeignObjectAsync('system.repositories', repos);
+        }
+        if (plan.activeRepo) {
+            config.common.activeRepo = plan.activeRepo;
+            await this.setForeignObjectAsync('system.config', config);
+        }
+        if (!source) {
+            await this.keepVendorRepo(null);
+            this.log.info(
+                `Repository ${own} removed (fleet management), active: ${plan.activeRepo?.join(', ') ?? 'as before'}`,
+            );
+            return;
+        }
+        if (plan.repositories || plan.activeRepo) {
+            this.log.info(
+                `Repository ${plan.name} (${source.link}) set as first row and with priority (fleet management)`,
+            );
+        }
+        if (plan.load && plan.name) {
+            // not awaited: js-controller answers after the download, and the next check must not wait for that
+            void this.loadVendorRepo(plan.name);
+        }
+    }
+
+    /**
+     * js-controller downloads what it has not loaded yet; the change of system.repositories brings the content in here
+     *
+     * @param name the row, for the log
+     */
+    private async loadVendorRepo(name: string): Promise<void> {
+        if (!this.host) {
+            return;
+        }
+        const answer = await this.sendHost(this.host, 'getRepository', { update: false }, REPO_TIMEOUT);
+        if (answer === undefined && !this.unloading) {
+            this.log.warn(`Repository ${name}: js-controller did not answer, it loads it with the next update`);
+        }
+    }
+
+    private async keepVendorRepo(name: string | null): Promise<void> {
+        if (name) {
+            this.persisted.vendorRepo = name;
+        } else {
+            delete this.persisted.vendorRepo;
+        }
+        await this.savePersisted();
     }
 
     private async inventory(withHosts = true): Promise<Inventory> {

@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "bee",
-        "version": "0.12.0",
+        "version": "0.13.0",
         "news": {
+            "0.13.0": {
+                "en": "Updates from a USB stick without internet: adapters, js-controller, Node.js and Debian packages from a signed folder of the fleet management. Vendor repository: if the fleet management switches it on, the agent enters the repository of the vendor as the first row, active and with priority",
+                "de": "Updates vom USB-Stick ohne Internet: Adapter, js-controller, Node.js und Debian-Pakete aus einem signierten Ordner der Flottenverwaltung. Eigenes Repo: Schaltet die Flottenverwaltung es ein, trägt der Agent das Repo des Anbieters als erste Zeile ein, aktiv und mit Vorrang",
+                "ru": "Обновления с USB-накопителя без интернета: адаптеры, js-controller, Node.js и пакеты Debian из подписанной папки системы управления парком. Собственный репозиторий: если управление парком его включает, агент вносит репозиторий поставщика первой строкой, активным и с приоритетом",
+                "pt": "Atualizações a partir de um pen USB sem internet: adaptadores, js-controller, Node.js e pacotes Debian de uma pasta assinada da gestão de frota. Repositório próprio: se a gestão de frota o ativar, o agente insere o repositório do fornecedor como primeira linha, ativo e com prioridade",
+                "nl": "Updates vanaf een USB-stick zonder internet: adapters, js-controller, Node.js en Debian-pakketten uit een ondertekende map van het vlootbeheer. Eigen repository: als het vlootbeheer dit inschakelt, zet de agent de repository van de leverancier als eerste regel, actief en met voorrang",
+                "fr": "Mises à jour depuis une clé USB sans internet : adaptateurs, js-controller, Node.js et paquets Debian depuis un dossier signé de la gestion de flotte. Dépôt propre : si la gestion de flotte l'active, l'agent inscrit le dépôt du fournisseur en première ligne, actif et prioritaire",
+                "it": "Aggiornamenti da una chiavetta USB senza internet: adattatori, js-controller, Node.js e pacchetti Debian da una cartella firmata della gestione della flotta. Repository proprio: se la gestione della flotta lo attiva, l'agente inserisce il repository del fornitore come prima riga, attivo e con priorità",
+                "es": "Actualizaciones desde una memoria USB sin internet: adaptadores, js-controller, Node.js y paquetes Debian desde una carpeta firmada de la gestión de flota. Repositorio propio: si la gestión de flota lo activa, el agente inserta el repositorio del proveedor como primera fila, activo y con prioridad",
+                "pl": "Aktualizacje z pamięci USB bez internetu: adaptery, js-controller, Node.js i pakiety Debiana z podpisanego folderu zarządzania flotą. Własne repozytorium: jeśli zarządzanie flotą je włączy, agent wpisuje repozytorium dostawcy jako pierwszy wiersz, aktywne i z pierwszeństwem",
+                "uk": "Оновлення з USB-накопичувача без інтернету: адаптери, js-controller, Node.js і пакети Debian з підписаної папки системи керування парком. Власний репозиторій: якщо керування парком його вмикає, агент вносить репозиторій постачальника першим рядком, активним і з пріоритетом",
+                "zh-cn": "无需互联网，通过 U 盘更新：适配器、js-controller、Node.js 和 Debian 软件包来自设备群管理签名的文件夹。自有仓库：设备群管理启用后，代理会将供应商的仓库作为第一行写入，处于活动状态并具有优先权"
+            },
             "0.12.0": {
                 "en": "Slow links: measures and sends as the fleet management sets it (normal, mobile, radio), packed and kept until the server has it; own values (tab Own values); data volume in every message. The fleet management can edit the configuration of instances; secrets stay on the device",
                 "de": "Langsame Verbindungen: misst und sendet so, wie es die Flottenverwaltung einstellt (normal, Mobilfunk, Funk), gepackt und aufbewahrt, bis der Server es hat; eigene Werte (Tab Eigene Werte); Datenvolumen in jeder Nachricht. Die Flottenverwaltung kann die Konfiguration von Instanzen bearbeiten; Geheimnisse bleiben auf dem Gerät",
@@ -80,19 +93,6 @@
                 "pl": "Kopia zapasowa floty: raz dziennie iobroker backup, szyfrowana na urządzeniu i przesyłana bezpośrednio do magazynu zarządzania flotą, tylko gdy konfiguracja się zmieniła; aktualna kopia floty liczy się przy aktualizacji Node.js jako kopia poza urządzeniem",
                 "uk": "Резервне копіювання парку: раз на день iobroker backup, шифрується на пристрої та завантажується прямо в сховище системи керування парком, лише якщо конфігурація змінилася; актуальна резервна копія парку вважається копією поза пристроєм під час оновлення Node.js",
                 "zh-cn": "设备群备份：每天一次 iobroker backup，在设备上加密并直接上传到设备群管理的存储中，仅在配置发生变化时上传；最新的设备群备份在 Node.js 更新时视为设备之外的备份"
-            },
-            "0.6.0": {
-                "en": "Web interfaces in the network: a table of name and IP:port in the tab Remote access; the fleet management opens each device by its name in the browser, through the tunnel, and only the addresses of this table (private addresses or this system)",
-                "de": "Weboberflächen im Netz: eine Tabelle mit Name und IP:Port im Reiter Fernzugriff; die Flottenverwaltung öffnet jedes Gerät über seinen Namen im Browser, durch den Tunnel, und nur die Adressen dieser Tabelle (private Adressen oder dieses System)",
-                "ru": "Веб-интерфейсы в сети: таблица с именем и IP:порт на вкладке «Удалённый доступ»; система управления парком открывает каждое устройство по его имени в браузере через туннель и только по адресам из этой таблицы (частные адреса или эта система)",
-                "pt": "Interfaces web na rede: uma tabela com nome e IP:porta na aba Acesso remoto; a gestão de frota abre cada dispositivo pelo seu nome no navegador, através do túnel, e somente os endereços desta tabela (endereços privados ou este sistema)",
-                "nl": "Webinterfaces in het netwerk: een tabel met naam en IP:poort op het tabblad Toegang op afstand; het vlootbeheer opent elk apparaat via zijn naam in de browser, door de tunnel, en alleen de adressen uit deze tabel (privéadressen of dit systeem)",
-                "fr": "Interfaces web dans le réseau : un tableau avec nom et IP:port dans l'onglet Accès à distance ; la gestion de flotte ouvre chaque appareil par son nom dans le navigateur, à travers le tunnel, et uniquement les adresses de ce tableau (adresses privées ou ce système)",
-                "it": "Interfacce web nella rete: una tabella con nome e IP:porta nella scheda Accesso remoto; la gestione della flotta apre ogni dispositivo tramite il suo nome nel browser, attraverso il tunnel, e solo gli indirizzi di questa tabella (indirizzi privati o questo sistema)",
-                "es": "Interfaces web en la red: una tabla con nombre e IP:puerto en la pestaña Acceso remoto; la gestión de flota abre cada dispositivo por su nombre en el navegador, a través del túnel, y solo las direcciones de esta tabla (direcciones privadas o este sistema)",
-                "pl": "Interfejsy webowe w sieci: tabela z nazwą i IP:port w zakładce Dostęp zdalny; zarządzanie flotą otwiera każde urządzenie po jego nazwie w przeglądarce, przez tunel, i tylko adresy z tej tabeli (adresy prywatne lub ten system)",
-                "uk": "Веб-інтерфейси в мережі: таблиця з назвою та IP:порт на вкладці «Віддалений доступ»; система керування парком відкриває кожен пристрій за його назвою в браузері через тунель і лише за адресами з цієї таблиці (приватні адреси або ця система)",
-                "zh-cn": "网络中的 Web 界面：在“远程访问”选项卡中提供名称和 IP:端口 的表格；设备群管理按名称在浏览器中通过隧道打开每台设备，且仅限此表中的地址（私有地址或本系统）"
             }
         },
         "titleLang": {

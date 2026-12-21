@@ -860,6 +860,23 @@ export interface DesiredMessage {
      * nobody chose it): the hash of the desired state stays as it was for those assets.
      */
     telemetry?: TelemetrySettings;
+    /**
+     * The vendor repo of the tenant as a source of the adapters, switched on for the group in the portal (server from
+     * December 2026, ioBroker.bee from 0.13.0), see VendorRepoSource. Missing: off, the agent removes the row it made.
+     */
+    vendorRepo?: VendorRepoSource;
+}
+
+/**
+ * An adapter repository the agent keeps in the system settings of ioBroker: as the first row of system.repositories
+ * and as the last one of common.activeRepo in system.config. js-controller merges the active repositories in that
+ * order and a later one wins, so the versions of this repository have priority over stable and beta.
+ */
+export interface VendorRepoSource {
+    /** Name of the row, e.g. "repo-acme" or "repo-acme-boats" */
+    name: string;
+    /** Link of the published file, e.g. "https://iobroker.live/repo/repo-acme.json" */
+    link: string;
 }
 
 export interface ControlMessage {
