@@ -223,7 +223,7 @@ npm test          # unit tests of planner, preflight and diff
 
 ## License
 
-Copyright (c) 2026 ioSofting GmbH <iosofting@gmail.com>
+Copyright (c) 2026-2027 ioSofting GmbH <iosofting@gmail.com>
 
 Licensed under [CC BY-NC-ND 4.0](LICENSE) (Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
 International). Commercial use, in particular with the fleet management [Beekeeper](https://beekeeper.one), needs a contract
